@@ -72,6 +72,9 @@ details.panel > summary::before { content: "▸"; color: var(--muted); font-size
 details.panel[open] > summary::before { transform: rotate(90deg); }
 details.panel > summary h2 { margin: 0; }
 details.panel > .panel-body { max-height: 60vh; min-height: 8rem; overflow: auto; padding: 0 .9rem .9rem; }
+/* Controls that must stay visible while the body scrolls sit between the heading and the body */
+details.panel > .panel-tools { margin: 0; padding: 0 .9rem .6rem; border-bottom: 1px solid var(--border); }
+details.panel > .panel-tools + .panel-body { padding-top: 0; }
 details.panel > .panel-body > :first-child { margin-top: 0; }
 details.panel .panel-body thead th { position: sticky; top: 0; z-index: 1; }
 details.panel .entity { background: var(--bg); }
