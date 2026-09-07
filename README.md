@@ -55,7 +55,10 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}` and returns:
                 "adjectives": [{"lemma": "старый", "count": 1,
                                 "mentions": [{"lemma": "старый", "text": "Старый", "token_id": "1_1",
                                               "sent_id": 1, "relation": "attributive",
-                                              "target_text": "профессор", "sentence": "…"}]}]}]
+                                              "target_text": "профессор", "target_id": "1_2",
+                                              "sentence": "…"}]}],
+                "occurrences": [{"id": "1_2", "text": "профессор", "sent_id": 1, "sentence": "…"},
+                                {"id": "2_1", "text": "Профессор", "sent_id": 2, "sentence": "…"}]}]
 }
 ```
 
@@ -80,5 +83,19 @@ tests/
 * `setuptools<80` is pinned because pymorphy2 (Natasha's lemmatizer) still imports
   `pkg_resources`, which setuptools removed in 80.0.
 * Natasha's models are trained on news text; quality on poetry or heavy dialect drops.
+* Poetry and lyrics: a capital letter at the start of a verse line that does not
+  begin a sentence («Спала зелёная вода, / Когда…») misleads the news-trained
+  parser, so the analyser lowercases such letters before parsing (proper names
+  are kept). Reported tokens and offsets always refer to the original text;
+  pass `normalize_verse=False` to `analyze()` to disable this.
+* Predicative links («профессор был старым») are inferred rather than given by the
+  parser, so they require number and gender agreement between adjective and noun;
+  this keeps adverbs that the tagger marks as short adjectives («ходили важно»)
+  from being attached to the subject.
+* Two further corrections for parser and tagger slips on verse: a full-form
+  adjective standing right after a noun and agreeing with it («бухте сонной») is
+  linked to that noun even if the parser attached it elsewhere, and a word the
+  tagger calls a verb or noun but the dictionary knows only as an adjective
+  («кильватерной», «синее») is retagged as ADJ.
 * Participles used as adjectives («потрёпанную книгу») are reported in their
   masculine nominative form («потрёпанный») rather than the verb infinitive.

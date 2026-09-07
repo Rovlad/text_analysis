@@ -8,6 +8,7 @@ on top of a single pass over the text.
 """
 from __future__ import annotations
 
+import re
 import threading
 from collections import Counter
 from dataclasses import dataclass, field, asdict
@@ -48,6 +49,14 @@ POS_LABELS: dict[str, str] = {
 
 # Tags that are not "words" for the purpose of word-level statistics.
 NON_WORD_POS = {"PUNCT", "SYM"}
+
+SENTENCE_END = ".!?…"
+_LINE_START = re.compile(r'^(\s*[«"(\[]*)([А-ЯЁ])([а-яё]*)')
+# pymorphy grammemes marking proper nouns: first name, surname, patronymic, place, organisation
+_PROPER_GRAMMEMES = ("Name", "Surn", "Patr", "Geox", "Orgn")
+# OpenCorpora parts of speech compatible with a UD tag, for dictionary-based tag correction
+_OC_POS_FOR_UD = {"VERB": {"VERB", "INFN", "PRTF", "PRTS", "GRND"}, "NOUN": {"NOUN"}}
+_OC_ADJ = {"ADJF", "ADJS"}
 
 
 @dataclass
@@ -122,13 +131,22 @@ class RussianAnalyzer:
         self.syntax_parser = NewsSyntaxParser(embedding)
         self.ner_tagger = NewsNERTagger(embedding)
 
-    def analyze(self, text: str) -> AnalysisResult:
-        doc = Doc(text)
+    def analyze(self, text: str, normalize_verse: bool = True) -> AnalysisResult:
+        """Analyse ``text``.
+
+        ``normalize_verse`` lowercases line-initial capitals that do not start a
+        sentence (poetry and song lyrics), which otherwise mislead the
+        news-trained parser. Offsets and reported token texts always refer to
+        the original text.
+        """
+        source = self._normalize_verse_case(text) if normalize_verse else text
+        doc = Doc(source)
         doc.segment(self.segmenter)
         doc.tag_morph(self.morph_tagger)
         doc.parse_syntax(self.syntax_parser)
         doc.tag_ner(self.ner_tagger)
         for token in doc.tokens:
+            self._fix_adjective_pos(token)
             token.lemmatize(self.morph_vocab)
             if token.pos == "ADJ":
                 token.lemma = self._adjective_lemma(token.text, token.lemma)
@@ -136,11 +154,11 @@ class RussianAnalyzer:
             span.normalize(self.morph_vocab)
 
         sentences = [
-            Sentence(id=i, text=s.text, start=s.start, stop=s.stop)
+            Sentence(id=i, text=text[s.start:s.stop], start=s.start, stop=s.stop)
             for i, s in enumerate(doc.sents, start=1)
         ]
         spans = [
-            Span(start=s.start, stop=s.stop, type=s.type, text=s.text, normal=s.normal)
+            Span(start=s.start, stop=s.stop, type=s.type, text=text[s.start:s.stop], normal=s.normal)
             for s in doc.spans
         ]
 
@@ -154,7 +172,7 @@ class RussianAnalyzer:
             Token(
                 id=t.id,
                 sent_id=int(t.id.split("_")[0]),
-                text=t.text,
+                text=text[t.start:t.stop],
                 start=t.start,
                 stop=t.stop,
                 pos=t.pos or "X",
@@ -175,6 +193,42 @@ class RussianAnalyzer:
             stats=self._stats(tokens, len(sentences)),
             entities=collect_adjectives(tokens, spans, sentences),
         )
+
+    def _normalize_verse_case(self, text: str) -> str:
+        """Lowercase the first letter of a line when the previous non-empty line
+        did not end a sentence and the word is not a proper noun. Only single
+        Cyrillic letters change, so character offsets stay identical."""
+        lines = text.split("\n")
+        prev_ended_sentence = True
+        for i, line in enumerate(lines):
+            if not line.strip():
+                continue
+            m = _LINE_START.match(line)
+            if m and not prev_ended_sentence and not self._is_proper_noun(m.group(2) + m.group(3)):
+                pos = m.end(1)
+                lines[i] = line[:pos] + line[pos].lower() + line[pos + 1:]
+            tail = line.rstrip().rstrip('»")]\'')
+            prev_ended_sentence = bool(tail) and tail[-1] in SENTENCE_END
+        return "\n".join(lines)
+
+    def _is_proper_noun(self, word: str) -> bool:
+        if not self.morph_vocab.word_is_known(word.lower()):
+            return True  # unknown to the dictionary: most likely a name, keep the capital
+        tag = str(self.morph_vocab.parse(word)[0].tag)
+        return any(g in tag for g in _PROPER_GRAMMEMES)
+
+    def _fix_adjective_pos(self, token) -> None:
+        """The news-trained tagger sometimes labels a rare or ambiguous word as a
+        verb or noun ("кильватерной" -> VERB, "синее" -> NOUN). When the
+        dictionary knows the word and offers no reading compatible with that
+        tag but does offer an adjective reading, retag it as ADJ."""
+        compatible = _OC_POS_FOR_UD.get(token.pos)
+        if compatible is None or not self.morph_vocab.word_is_known(token.text.lower()):
+            return
+        oc_pos = {form.tag.POS for form in self.morph_vocab.parse(token.text)}
+        if oc_pos & compatible or not oc_pos & _OC_ADJ:
+            return
+        token.pos = "ADJ"
 
     def _adjective_lemma(self, word: str, lemma: str | None) -> str | None:
         """Participles used as adjectives ("потрёпанную") get the infinitive as

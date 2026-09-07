@@ -40,6 +40,16 @@ class AdjectiveMention:
     sent_id: int
     relation: str          # "attributive" | "predicative"
     target_text: str       # surface form of the noun in this sentence
+    target_id: str         # id of the Occurrence this adjective belongs to
+    sentence: str
+
+
+@dataclass
+class Occurrence:
+    """One mention of the entity in the text (a multi-token name counts once)."""
+    id: str                # id of the (first) token of the mention
+    text: str
+    sent_id: int
     sentence: str
 
 
@@ -60,6 +70,7 @@ class EntityAdjectives:
     mentions: int          # how many times the entity itself occurs in the text
     adjective_count: int   # total adjective mentions
     adjectives: list[AdjectiveGroup] = field(default_factory=list)
+    occurrences: list[Occurrence] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -70,15 +81,21 @@ class _Tree:
 
     def __init__(self, tokens: list[Token], spans: list[Span]):
         self.by_id = {t.id: t for t in tokens}
+        self.prev: dict[str, Token] = {}
+        for a, b in zip(tokens, tokens[1:]):
+            if a.sent_id == b.sent_id:
+                self.prev[b.id] = a
         self.children: dict[str, list[Token]] = defaultdict(list)
         for t in tokens:
             if t.head_id:
                 self.children[t.head_id].append(t)
         self.span_of: dict[str, Span] = {}
+        self.span_first: dict[tuple[int, int], Token] = {}
         for span in spans:
             for t in tokens:
                 if t.start >= span.start and t.stop <= span.stop:
                     self.span_of[t.id] = span
+                    self.span_first.setdefault((span.start, span.stop), t)
         self.canonical = self._person_aliases(spans)
 
     @staticmethod
@@ -117,12 +134,33 @@ class _Tree:
             return self.resolve_target(head, depth + 1)
         subj = self.child(adj, SUBJECT_RELS) or (self.subject_of(adj) if adj.rel == "conj" else None)
         if subj is not None:
-            return (subj, "predicative") if subj.pos in TARGET_POS else None
+            return self._predicative(adj, subj)
         if adj.rel == "xcomp" and head is not None:
             controller = self.child(head, OBJECT_RELS) or self.subject_of(head)
-            if controller is not None and controller.pos in TARGET_POS:
-                return controller, "predicative"
-        return None
+            if controller is not None:
+                return self._predicative(adj, controller)
+        return self._postposed(adj)
+
+    @staticmethod
+    def _predicative(adj: Token, target: Token) -> tuple[Token, str] | None:
+        """Predicative links are inferred, not given by the parser, so demand that
+        the adjective agrees with the noun: a short neuter form coordinated with a
+        verb ("ходили важно") is an adverb, not a description of the subject."""
+        if target.pos not in TARGET_POS or not agrees(adj, target):
+            return None
+        return target, "predicative"
+
+    def _postposed(self, adj: Token) -> tuple[Token, str] | None:
+        """Fallback for a full-form adjective directly after a noun ("бухте сонной"),
+        which the parser sometimes attaches elsewhere; require agreement."""
+        prev = self.prev.get(adj.id)
+        if prev is None or prev.pos not in ("NOUN", "PROPN"):
+            return None
+        if adj.feats.get("Variant") == "Short" or adj.feats.get("Degree") == "Cmp":
+            return None
+        if adj.feats.get("Gender") is None and adj.feats.get("Number") != "Plur":
+            return None  # no agreement features to check against
+        return (prev, "attributive") if agrees(adj, prev) else None
 
     def subject_of(self, verb: Token) -> Token | None:
         """Subject of a predicate; for a coordinated predicate without its own
@@ -136,6 +174,13 @@ class _Tree:
                 return None
             verb = head
         return None
+
+    def occurrence(self, target: Token, sentence: str) -> Occurrence:
+        span = self.span_of.get(target.id)
+        if span is not None:
+            first = self.span_first[(span.start, span.stop)]
+            return Occurrence(id=first.id, text=span.text, sent_id=first.sent_id, sentence=sentence)
+        return Occurrence(id=target.id, text=target.text, sent_id=target.sent_id, sentence=sentence)
 
     def entity_key(self, target: Token) -> tuple[str, str, str, str | None]:
         """Return (key, label, kind, ner) for a target token."""
@@ -153,6 +198,18 @@ class _Tree:
         else:
             kind = "object"
         return lemma, lemma, kind, None
+
+
+def agrees(adj: Token, target: Token) -> bool:
+    """Number and (for singular) gender agreement, where both sides carry the feature."""
+    adj_num, target_num = adj.feats.get("Number"), target.feats.get("Number")
+    if adj_num and target_num and adj_num != target_num:
+        return False
+    if adj_num != "Plur":
+        adj_gen, target_gen = adj.feats.get("Gender"), target.feats.get("Gender")
+        if adj_gen and target_gen and adj_gen != target_gen:
+            return False
+    return True
 
 
 def collect_adjectives(
@@ -180,27 +237,29 @@ def collect_adjectives(
         lemma = (adj.lemma or adj.text).lower()
         group = groups[key].setdefault(lemma, AdjectiveGroup(lemma=lemma, count=0))
         group.count += 1
+        sentence = sentence_text.get(adj.sent_id, "")
         group.mentions.append(AdjectiveMention(
             lemma=lemma, text=adj.text, token_id=adj.id, sent_id=adj.sent_id,
             relation=relation, target_text=target.text,
-            sentence=sentence_text.get(adj.sent_id, ""),
+            target_id=tree.occurrence(target, sentence).id, sentence=sentence,
         ))
 
-    # Count how often each entity itself is mentioned (a multi-token name counts once).
-    seen_spans: set[tuple[int, int]] = set()
+    # Every occurrence of each entity, with or without adjectives (a multi-token name counts once).
+    seen: set[str] = set()
     for t in tokens:
         if t.pos not in TARGET_POS:
             continue
-        span = tree.span_of.get(t.id)
-        if span is not None:
-            if (span.start, span.stop) in seen_spans:
-                continue
-            seen_spans.add((span.start, span.stop))
         key = tree.entity_key(t)[0]
-        if key in entities:
-            entities[key].mentions += 1
+        if key not in entities:
+            continue
+        occ = tree.occurrence(t, sentence_text.get(t.sent_id, ""))
+        if occ.id in seen:
+            continue
+        seen.add(occ.id)
+        entities[key].occurrences.append(occ)
 
     for key, entity in entities.items():
+        entity.mentions = len(entity.occurrences)
         entity.adjectives = sorted(groups[key].values(), key=lambda g: (-g.count, g.lemma))
         entity.adjective_count = sum(g.count for g in entity.adjectives)
 

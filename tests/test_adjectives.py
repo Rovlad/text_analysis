@@ -60,6 +60,79 @@ def test_mention_contains_sentence(entities):
     assert mention.sentence.startswith("Маленькая девочка")
 
 
+def test_occurrences_include_mentions_without_adjectives(entities):
+    prof = entities["профессор"]
+    assert prof.mentions == len(prof.occurrences) == 2
+    ids = {o.id for o in prof.occurrences}
+    assert {m.target_id for g in prof.adjectives for m in g.mentions} <= ids
+    # 'Иван Петров' (no adjective) and 'Петров' (строгий) are two occurrences of one person
+    person = next(e for e in entities.values() if e.ner == "PER")
+    assert [o.text for o in person.occurrences] == ["Иван Петров", "Петров"]
+    targets = {m.target_id for g in person.adjectives for m in g.mentions}
+    assert targets == {person.occurrences[1].id}
+
+
 def test_sorted_by_adjective_count(entities):
     counts = [e.adjective_count for e in entities.values()]
     assert counts == sorted(counts, reverse=True)
+
+
+VERSE = (
+    "В нашей бухте сонной\n"
+    "Спала зелёная вода,\n"
+    "Когда кильватерной колонной\n"
+    "Вошли военные суда.\n"
+    "И вопросы\n"
+    "Нас волновали битый час,\n"
+    "И загорелые матросы\n"
+    "Ходили важно мимо нас.\n"
+    "Иван Петров смотрел на них."
+)
+
+
+def test_verse_case_normalization():
+    analyzer = get_analyzer()
+    normalized = analyzer._normalize_verse_case(VERSE)
+    lines = normalized.split("\n")
+    assert lines[1].startswith("спала") and lines[2].startswith("когда")
+    assert lines[5].startswith("нас") and lines[7].startswith("ходили")
+    assert lines[4].startswith("И вопросы")           # after a sentence-final "." the capital stays
+    assert lines[8].startswith("Иван Петров")          # proper names keep their capital
+    assert len(normalized) == len(VERSE)
+
+
+def test_verse_adjectives():
+    result = get_analyzer().analyze(VERSE)
+    entities = {e.key: e for e in result.entities}
+    assert adjectives(entities["час"]) == {"битый": 1}          # "важно" is an adverb, not "важный час"
+    assert adjectives(entities["матрос"]) == {"загорелый": 1}
+    assert adjectives(entities["вода"]) in ({"зелёный": 1}, {"зеленый": 1})  # pymorphy lemma may drop ё
+    assert adjectives(entities["судно"]) == {"военный": 1}
+    assert adjectives(entities["бухта"]) == {"сонный": 1}          # postposed adjective
+    assert adjectives(entities["колонна"]) == {"кильватерный": 1}  # tagger called it a VERB
+    # reported texts keep the original capitalisation
+    assert {t.text for t in result.tokens} >= {"Спала", "Нас", "Ходили"}
+
+
+def test_predicative_requires_agreement():
+    from text_analysis.adjectives import agrees
+    from text_analysis.analyzer import Token
+
+    def tok(pos, **feats):
+        return Token(id="1_1", sent_id=1, text="", start=0, stop=0, pos=pos, pos_label="", lemma=None, feats=feats)
+
+    assert agrees(tok("ADJ", Gender="Neut", Number="Sing"), tok("NOUN", Gender="Neut", Number="Sing"))
+    assert not agrees(tok("ADJ", Gender="Neut", Number="Sing"), tok("NOUN", Gender="Masc", Number="Sing"))
+    assert not agrees(tok("ADJ", Number="Plur"), tok("NOUN", Gender="Masc", Number="Sing"))
+    assert agrees(tok("ADJ", Number="Plur"), tok("NOUN", Gender="Masc", Number="Plur"))
+    assert agrees(tok("ADJ", Gender="Fem", Number="Sing"), tok("PRON", Number="Sing"))  # "я была рада"
+
+
+def test_dictionary_corrects_tagger():
+    """'синее' after a noun is often tagged NOUN; the dictionary only knows it as an adjective."""
+    result = get_analyzer().analyze("Дедушка, почему небо синее? Стекло разбилось.")
+    by_text = {t.text: t for t in result.tokens}
+    assert by_text["синее"].pos == "ADJ"
+    assert by_text["Стекло"].pos == "NOUN"  # a genuine noun reading exists, so it is left alone
+    entities = {e.key: e for e in result.entities}
+    assert adjectives(entities["небо"]) == {"синий": 1}
