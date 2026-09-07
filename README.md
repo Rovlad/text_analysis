@@ -46,7 +46,7 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}` and returns:
   "text": "…",
   "sentences": [{"id": 1, "text": "…", "start": 0, "stop": 45}],
   "tokens": [{"id": "1_1", "sent_id": 1, "text": "Старый", "start": 0, "stop": 6,
-              "pos": "ADJ", "pos_label": "прилагательное", "lemma": "старый",
+              "pos": "ADJ", "ud_pos": "ADJ", "lemma": "старый",
               "feats": {"Case": "Nom", "Gender": "Masc", "Number": "Sing"},
               "head_id": "1_2", "rel": "amod"}],
   "spans": [{"start": 0, "stop": 11, "type": "PER", "text": "Иван Петров", "normal": "Иван Петров"}],
@@ -60,13 +60,15 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}` and returns:
                                 "mentions": [{"lemma": "старый", "text": "Старый", "token_id": "1_1",
                                               "sent_id": 1, "relation": "attributive",
                                               "target_text": "профессор", "target_id": "1_2",
-                                              "sentence": "…", "start": 0, "stop": 6}]}],
-                "occurrences": [{"id": "1_2", "text": "профессор", "sent_id": 1, "sentence": "…",
-                                 "start": 7, "stop": 16},
-                                {"id": "2_1", "text": "Профессор", "sent_id": 2, "sentence": "…",
-                                 "start": 46, "stop": 55}]}]
+                                              "start": 0, "stop": 6}]}],
+                "occurrences": [{"id": "1_2", "text": "профессор", "sent_id": 1, "start": 7, "stop": 16},
+                                {"id": "2_1", "text": "Профессор", "sent_id": 2, "start": 46, "stop": 55}]}]
 }
 ```
+
+Mentions and occurrences refer to sentences by `sent_id` and to the text by character
+offsets; the JSON is compact UTF-8. Labels for tags are served with the page
+(`POS_LABELS` in `text_analysis/analyzer.py`).
 
 Tags follow [Universal Dependencies](https://universaldependencies.org/u/pos/), with
 two derived tags for classes that UD folds into VERB/ADJ: `PRT` (причастие, from

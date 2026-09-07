@@ -73,7 +73,7 @@ def test_top_words_proper_nouns_and_auxiliaries():
 def test_top_words_limit():
     text = " ".join(f"слово{i}" for i in range(15)) + "."
     from text_analysis.analyzer import RussianAnalyzer, Token
-    tokens = [Token(id=f"1_{i}", sent_id=1, text=f"дом{i}", start=0, stop=0, pos="NOUN", pos_label="", lemma=f"дом{i}")
+    tokens = [Token(id=f"1_{i}", sent_id=1, text=f"дом{i}", start=0, stop=0, pos="NOUN", lemma=f"дом{i}")
               for i in range(15)]
     (nouns,) = [g for g in get_analyzer()._top_words(tokens) if g["key"] == "noun"]
     assert len(nouns["words"]) == 10 and nouns["total"] == 15

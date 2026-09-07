@@ -12,8 +12,13 @@ TEXT = (
 
 
 @pytest.fixture(scope="module")
-def entities():
-    return {e.key: e for e in get_analyzer().analyze(TEXT).entities}
+def result():
+    return get_analyzer().analyze(TEXT)
+
+
+@pytest.fixture(scope="module")
+def entities(result):
+    return {e.key: e for e in result.entities}
 
 
 def adjectives(entity):
@@ -54,10 +59,12 @@ def test_objects(entities):
     assert entities["улица"].kind == "object"
 
 
-def test_mention_contains_sentence(entities):
+def test_mention_points_into_its_sentence(entities, result):
     mention = entities["девочка"].adjectives[0].mentions[0]
     assert mention.text == "Маленькая" and mention.target_text == "девочка"
-    assert mention.sentence.startswith("Маленькая девочка")
+    sentence = next(s for s in result.sentences if s.id == mention.sent_id)
+    assert sentence.text.startswith("Маленькая девочка")
+    assert sentence.text[mention.start - sentence.start:mention.stop - sentence.start] == "Маленькая"
 
 
 def test_occurrences_include_mentions_without_adjectives(entities):
@@ -123,7 +130,7 @@ def test_predicative_requires_agreement():
     from text_analysis.analyzer import Token
 
     def tok(pos, **feats):
-        return Token(id="1_1", sent_id=1, text="", start=0, stop=0, pos=pos, pos_label="", lemma=None, feats=feats)
+        return Token(id="1_1", sent_id=1, text="", start=0, stop=0, pos=pos, lemma=None, feats=feats)
 
     assert agrees(tok("ADJ", Gender="Neut", Number="Sing"), tok("NOUN", Gender="Neut", Number="Sing"))
     assert not agrees(tok("ADJ", Gender="Neut", Number="Sing"), tok("NOUN", Gender="Masc", Number="Sing"))
@@ -182,4 +189,16 @@ def test_mention_offsets_point_at_the_word_itself():
     occ = heart.occurrences[0]
     assert text[occ.start:occ.stop] == "сердце"
     sentence = next(s for s in result.sentences if s.id == occ.sent_id)
-    assert occ.sentence[occ.start - sentence.start:occ.stop - sentence.start] == "сердце"
+    assert sentence.text[occ.start - sentence.start:occ.stop - sentence.start] == "сердце"
+
+
+def test_single_letter_targets_are_ignored():
+    from text_analysis.adjectives import collect_adjectives
+    from text_analysis.analyzer import Token
+    feats = {"Gender": "Masc", "Number": "Sing", "Case": "Nom"}
+    tokens = [
+        Token(id="1_1", sent_id=1, text="а", start=0, stop=1, pos="NOUN", lemma="а", feats=feats),
+        Token(id="1_2", sent_id=1, text="рабочий", start=2, stop=9, pos="ADJ", lemma="рабочий",
+              feats=feats, head_id="1_1", rel="amod"),
+    ]
+    assert collect_adjectives(tokens, []) == []

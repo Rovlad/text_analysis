@@ -12,6 +12,10 @@ MAX_TEXT_CHARS = 500_000
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
+# Responses for long texts run to megabytes: send raw UTF-8 instead of \uXXXX escapes
+# (three times smaller for Cyrillic) and never pretty-print, even in debug mode.
+app.json.ensure_ascii = False
+app.json.compact = True
 
 
 def _decode_upload(raw: bytes) -> str:

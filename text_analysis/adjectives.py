@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, asdict
 from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:  # avoid a circular import at runtime
-    from .analyzer import Sentence, Span, Token
+    from .analyzer import Span, Token
 
 TARGET_POS = {"NOUN", "PROPN", "PRON"}
 SUBJECT_RELS = ("nsubj", "nsubj:pass", "csubj")
@@ -44,7 +44,6 @@ class AdjectiveMention:
     relation: str          # "attributive" | "predicative"
     target_text: str       # surface form of the noun in this sentence
     target_id: str         # id of the Occurrence this adjective belongs to
-    sentence: str
     start: int = 0         # character offsets of the adjective in the original text
     stop: int = 0
 
@@ -54,8 +53,7 @@ class Occurrence:
     """One mention of the entity in the text (a multi-token name counts once)."""
     id: str                # id of the (first) token of the mention
     text: str
-    sent_id: int
-    sentence: str
+    sent_id: int           # look the sentence up in AnalysisResult.sentences
     start: int = 0         # character offsets of the mention in the original text
     stop: int = 0
 
@@ -196,13 +194,13 @@ class _Tree:
             verb = head
         return None
 
-    def occurrence(self, target: Token, sentence: str) -> Occurrence:
+    def occurrence(self, target: Token) -> Occurrence:
         span = self.span_of.get(target.id)
         if span is not None:
             first = self.span_first[(span.start, span.stop)]
-            return Occurrence(id=first.id, text=span.text, sent_id=first.sent_id, sentence=sentence,
+            return Occurrence(id=first.id, text=span.text, sent_id=first.sent_id,
                               start=span.start, stop=span.stop)
-        return Occurrence(id=target.id, text=target.text, sent_id=target.sent_id, sentence=sentence,
+        return Occurrence(id=target.id, text=target.text, sent_id=target.sent_id,
                           start=target.start, stop=target.stop)
 
     def entity_key(self, target: Token) -> tuple[str, str, str, str | None]:
@@ -253,11 +251,8 @@ def sort_key(word: str) -> str:
     return word.lower().replace("ё", "е")
 
 
-def collect_adjectives(
-    tokens: list[Token], spans: list[Span], sentences: list[Sentence]
-) -> list[EntityAdjectives]:
+def collect_adjectives(tokens: list[Token], spans: list[Span]) -> list[EntityAdjectives]:
     tree = _Tree(tokens, spans)
-    sentence_text = {s.id: s.text for s in sentences}
 
     entities: dict[str, EntityAdjectives] = {}
     groups: dict[str, dict[str, AdjectiveGroup]] = defaultdict(dict)
@@ -271,6 +266,8 @@ def collect_adjectives(
             continue
         target, relation = resolved
         key, label, kind, ner = tree.entity_key(target)
+        if len(key) < 2:
+            continue  # a stray letter ("а", "и") that the tagger took for a noun
         if key not in entities:
             entities[key] = EntityAdjectives(
                 key=key, label=label, kind=kind, kind_label=KIND_LABELS[kind],
@@ -279,12 +276,10 @@ def collect_adjectives(
         lemma = (adj.lemma or adj.text).lower()
         group = groups[key].setdefault(lemma, AdjectiveGroup(lemma=lemma, count=0))
         group.count += 1
-        sentence = sentence_text.get(adj.sent_id, "")
         group.mentions.append(AdjectiveMention(
             lemma=lemma, text=adj.text, token_id=adj.id, sent_id=adj.sent_id,
             relation=relation, target_text=target.text,
-            target_id=tree.occurrence(target, sentence).id, sentence=sentence,
-            start=adj.start, stop=adj.stop,
+            target_id=tree.occurrence(target).id, start=adj.start, stop=adj.stop,
         ))
 
     # Every occurrence of each entity, with or without adjectives (a multi-token name counts once).
@@ -295,7 +290,7 @@ def collect_adjectives(
         key = tree.entity_key(t)[0]
         if key not in entities:
             continue
-        occ = tree.occurrence(t, sentence_text.get(t.sent_id, ""))
+        occ = tree.occurrence(t)
         if occ.id in seen:
             continue
         seen.add(occ.id)

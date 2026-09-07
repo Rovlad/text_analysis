@@ -40,3 +40,9 @@ def test_empty_text_rejected(client):
     resp = client.post("/api/analyze", data={"text": "   "})
     assert resp.status_code == 400
     assert "error" in resp.get_json()
+
+
+def test_json_is_compact_utf8(client):
+    raw = client.post("/api/analyze", json={"text": "Кошка спит."}).get_data()
+    assert "Кошка".encode() in raw       # not \u-escaped
+    assert b"\n" not in raw.rstrip(b"\n")  # not pretty-printed (Flask adds one trailing newline)

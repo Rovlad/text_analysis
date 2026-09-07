@@ -56,6 +56,8 @@
           <button type="button" data-kind="person">Лица</button>
           <button type="button" data-kind="object">Предметы</button>
           <button type="button" data-kind="pronoun">Местоимения</button>
+          <input type="search" id="entity-search" placeholder="Поиск по слову или прилагательному…" autocomplete="off">
+          <span class="muted" id="entity-count"></span>
         </div>
         <div id="entities"></div>
         </div>
@@ -74,10 +76,16 @@
       <details class="panel" data-panel="tokens">
         <summary><h2>Таблица слов</h2></summary>
         <div class="panel-body">
+        <div class="filters">
+          <select id="token-pos" title="Часть речи"><option value="">Все части речи</option></select>
+          <input type="search" id="token-search" placeholder="Фильтр по слову или лемме…" autocomplete="off">
+          <span class="muted" id="token-count"></span>
+        </div>
         <table id="token-table">
           <thead><tr><th>#</th><th>Слово</th><th>Лемма</th><th>Часть речи</th><th>Признаки</th></tr></thead>
           <tbody></tbody>
         </table>
+        <button type="button" id="token-more" class="secondary" hidden>Показать ещё</button>
         </div>
 
       </details>
@@ -108,16 +116,33 @@
     }
 
     let currentKind = 'all';
-    let sentenceStart = {};   // sentence id -> offset of the sentence in the text
+    let sentences = {};       // sentence id -> {text, start, stop}
+    const posLabel = (pos) => POS_LABELS[pos] || pos;
+    const searchInput = document.getElementById('entity-search');
     document.getElementById('kind-filters').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-kind]');
       if (!btn) return;
       currentKind = btn.dataset.kind;
       for (const b of e.currentTarget.querySelectorAll('button')) b.classList.toggle('active', b === btn);
-      for (const card of document.querySelectorAll('#entities .entity')) {
-        card.hidden = currentKind !== 'all' && card.dataset.kind !== currentKind;
-      }
+      applyEntityFilters();
     });
+    searchInput.addEventListener('input', applyEntityFilters);
+
+    // Case-insensitive, ё/е-insensitive matching against the entity name and its adjectives.
+    const fold = (s) => s.toLowerCase().replace(/ё/g, 'е');
+    function applyEntityFilters() {
+      const q = fold(searchInput.value.trim());
+      let shown = 0, total = 0;
+      for (const card of document.querySelectorAll('#entities .entity')) {
+        total++;
+        const kindOk = currentKind === 'all' || card.dataset.kind === currentKind;
+        const textOk = !q || card.dataset.words.includes(q);
+        card.hidden = !(kindOk && textOk);
+        if (!card.hidden) shown++;
+      }
+      document.getElementById('entity-count').textContent =
+        total ? (shown === total ? `${total}` : `${shown} из ${total}`) : '';
+    }
 
     fileInput.addEventListener('change', () => {
       document.getElementById('file-name').textContent = fileInput.files[0]?.name || 'Загрузить .txt';
@@ -151,7 +176,7 @@
 
     function render(data) {
       const s = data.stats;
-      sentenceStart = Object.fromEntries(data.sentences.map(se => [se.id, se.start]));
+      sentences = Object.fromEntries(data.sentences.map(se => [se.id, se]));
       document.getElementById('summary').replaceChildren(
         stat('Предложений', s.sentences), stat('Токенов', s.total_tokens),
         stat('Слов', s.word_tokens), stat('Уникальных лемм', s.unique_lemmas));
@@ -168,33 +193,71 @@
         el('span', { class: 'pos pos-' + pos }, pos + ' — ' + (POS_LABELS[pos] || pos))));
 
       renderTopWords(s.top_words);
-      renderEntities(data.entities);
+      entityView.setData(data.entities);
+      taggedView.setData(data);
 
-      // Tagged text: rebuild from character offsets so original spacing is preserved.
-      const tagged = document.getElementById('tagged');
-      const frag = document.createDocumentFragment();
-      let cursor = 0;
-      for (const t of data.tokens) {
-        if (t.start > cursor) frag.append(data.text.slice(cursor, t.start));
-        const feats = Object.entries(t.feats).map(([k, v]) => k + '=' + v).join(' ');
-        frag.append(el('span', { class: 'tok pos-' + t.pos, title: `${t.pos_label}${t.lemma ? ' · лемма: ' + t.lemma : ''}${feats ? ' · ' + feats : ''}` },
-          t.text, el('sub', {}, t.pos)));
-        cursor = t.stop;
-      }
-      if (cursor < data.text.length) frag.append(data.text.slice(cursor));
-      tagged.replaceChildren(frag);
-
-      const tokBody = document.querySelector('#token-table tbody');
-      tokBody.replaceChildren(...data.tokens.filter(t => t.pos !== 'PUNCT').map((t, i) => el('tr', {},
-        el('td', { class: 'num' }, String(i + 1)),
-        el('td', {}, t.text),
-        el('td', {}, t.lemma || ''),
-        el('td', {}, el('span', { class: 'pos pos-' + t.pos }, t.pos_label)),
-        el('td', { class: 'feats' }, Object.entries(t.feats).map(([k, v]) => k + '=' + v).join(', ')))));
+      // The word table can have tens of thousands of rows: build it lazily, in pages.
+      tokenTable.setData(data.tokens.filter(t => t.pos !== 'PUNCT'));
 
       results.hidden = false;
       results.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+
+    // Word table: filtered by search text, rendered in pages, and only while its panel is open.
+    const tokenTable = (() => {
+      const PAGE = 300;
+      const panel = document.querySelector('details[data-panel="tokens"]');
+      const body = document.querySelector('#token-table tbody');
+      const search = document.getElementById('token-search');
+      const posSelect = document.getElementById('token-pos');
+      const more = document.getElementById('token-more');
+      const count = document.getElementById('token-count');
+      let all = [], filtered = [], shown = 0, dirty = false;
+
+      function row(t, i) {
+        return el('tr', {},
+          el('td', { class: 'num' }, String(i + 1)),
+          el('td', {}, t.text),
+          el('td', {}, t.lemma || ''),
+          el('td', {}, el('span', { class: 'pos pos-' + t.pos }, posLabel(t.pos))),
+          el('td', { class: 'feats' }, Object.entries(t.feats).map(([k, v]) => k + '=' + v).join(', ')));
+      }
+      function appendPage() {
+        const next = filtered.slice(shown, shown + PAGE);
+        body.append(...next.map((t, i) => row(t, shown + i)));
+        shown += next.length;
+        more.hidden = shown >= filtered.length;
+        more.textContent = `Показать ещё (${Math.min(PAGE, filtered.length - shown)} из ${filtered.length - shown})`;
+        count.textContent = filtered.length === all.length
+          ? `${shown} из ${all.length}` : `${shown} из ${filtered.length} (всего ${all.length})`;
+      }
+      function rebuild() {
+        const q = fold(search.value.trim());
+        const pos = posSelect.value;
+        filtered = all.filter(t => (!pos || t.pos === pos)
+          && (!q || fold(t.text).includes(q) || fold(t.lemma || '').includes(q)));
+        body.replaceChildren();
+        shown = 0;
+        appendPage();
+        dirty = false;
+      }
+      function refresh() { if (panel.open) rebuild(); else dirty = true; }
+      panel.addEventListener('toggle', () => { if (panel.open && dirty) rebuild(); });
+      search.addEventListener('input', refresh);
+      posSelect.addEventListener('change', refresh);
+      more.addEventListener('click', appendPage);
+      // Offer only the parts of speech that occur in this text, with their counts.
+      function setOptions(tokens) {
+        const counts = new Map();
+        for (const t of tokens) counts.set(t.pos, (counts.get(t.pos) || 0) + 1);
+        const options = [...counts].sort((a, b) => b[1] - a[1]).map(([pos, n]) =>
+          el('option', { value: pos }, `${posLabel(pos)} (${n})`));
+        const current = posSelect.value;
+        posSelect.replaceChildren(el('option', { value: '' }, 'Все части речи'), ...options);
+        posSelect.value = counts.has(current) ? current : '';
+      }
+      return { setData(tokens) { all = tokens; setOptions(tokens); refresh(); } };
+    })();
 
     function renderTopWords(groups) {
       document.getElementById('top-words').replaceChildren(...groups.map(g => {
@@ -205,6 +268,42 @@
           el('h3', {}, g.label, el('span', { class: 'muted' }, ' ' + g.total)), body);
       }));
     }
+
+    // Builds a panel's content only while the panel is open; large texts make these views expensive.
+    function lazyPanel(name, build) {
+      const panel = document.querySelector(`details[data-panel="${name}"]`);
+      let data = null, dirty = false;
+      panel.addEventListener('toggle', () => { if (panel.open && dirty) { build(data); dirty = false; } });
+      return { setData(d) { data = d; if (panel.open) { build(d); dirty = false; } else dirty = true; } };
+    }
+
+    // Tagged text, rebuilt from character offsets so the original spacing survives. Each source
+    // line becomes a block, which lets the browser skip laying out lines that are off screen.
+    const taggedView = lazyPanel('tagged', (data) => {
+      const box = document.getElementById('tagged');
+      const frag = document.createDocumentFragment();
+      let line = el('div', { class: 'line' });
+      const addText = (text) => {
+        const parts = text.replace(/\r/g, '').split('\n');
+        parts.forEach((part, i) => {
+          if (i > 0) { frag.append(line); line = el('div', { class: 'line' }); }
+          if (part) line.append(part);
+        });
+      };
+      let cursor = 0;
+      for (const t of data.tokens) {
+        if (t.start > cursor) addText(data.text.slice(cursor, t.start));
+        const feats = Object.entries(t.feats).map(([k, v]) => k + '=' + v).join(' ');
+        line.append(el('span', { class: 'tok pos-' + t.pos, 'data-pos': t.pos,
+          title: `${posLabel(t.pos)}${t.lemma ? ' · лемма: ' + t.lemma : ''}${feats ? ' · ' + feats : ''}` }, t.text));
+        cursor = t.stop;
+      }
+      if (cursor < data.text.length) addText(data.text.slice(cursor));
+      frag.append(line);
+      box.replaceChildren(frag);
+    });
+
+    const entityView = lazyPanel('entities', renderEntities);
 
     function renderEntities(entities) {
       const container = document.getElementById('entities');
@@ -231,15 +330,16 @@
           const label = adjs.length
             ? el('span', { class: 'chips' }, ...adjs.map(m => el('span', { class: 'chip', title: m.relation === 'attributive' ? 'определение' : 'сказуемое' }, m.lemma)))
             : el('span', { class: 'muted' }, 'без прилагательных');
-          const base = sentenceStart[occ.sent_id] || 0;
+          const sent = sentences[occ.sent_id] || { text: '', start: 0 };
           return el('li', {}, label,
-            highlight(occ.sentence, [[occ.start - base, occ.stop - base, 'noun'],
-              ...adjs.map(m => [m.start - base, m.stop - base, 'adj'])]));
+            highlight(sent.text, [[occ.start - sent.start, occ.stop - sent.start, 'noun'],
+              ...adjs.map(m => [m.start - sent.start, m.stop - sent.start, 'adj'])]));
         });
-        const card = el('details', { class: 'entity', 'data-kind': ent.kind }, summary, el('ul', { class: 'mentions' }, ...rows));
-        card.hidden = currentKind !== 'all' && ent.kind !== currentKind;
-        return card;
+        const words = fold([ent.label, ...ent.adjectives.map(g => g.lemma)].join(' '));
+        return el('details', { class: 'entity', 'data-kind': ent.kind, 'data-words': words },
+          summary, el('ul', { class: 'mentions' }, ...rows));
       }));
+      applyEntityFilters();
     }
 
     // Wrap the given [start, stop, class] ranges (offsets within the sentence) in <mark>.

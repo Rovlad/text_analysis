@@ -78,8 +78,7 @@ class Token:
     text: str
     start: int         # character offsets into the original text
     stop: int
-    pos: str           # UD tag, e.g. NOUN, or derived PRT / CONV (see POS_LABELS)
-    pos_label: str     # human-readable Russian label
+    pos: str           # UD tag, e.g. NOUN, or derived PRT / CONV (labels in POS_LABELS)
     lemma: str | None
     ud_pos: str = ""   # the tagger's original UD tag (ADJ or VERB for PRT, VERB for CONV)
     feats: dict[str, str] = field(default_factory=dict)
@@ -219,7 +218,6 @@ class RussianAnalyzer:
                 start=t.start,
                 stop=t.stop,
                 pos=derived_pos.get(t.id, t.pos or "X"),
-                pos_label=POS_LABELS.get(derived_pos.get(t.id, t.pos or "X"), t.pos or "X"),
                 ud_pos=t.pos or "X",
                 lemma=t.lemma,
                 feats=dict(t.feats or {}),
@@ -235,7 +233,7 @@ class RussianAnalyzer:
             tokens=tokens,
             spans=spans,
             stats=self._stats(tokens, len(sentences)),
-            entities=collect_adjectives(tokens, spans, sentences),
+            entities=collect_adjectives(tokens, spans),
         )
 
     def _normalize_verse_case(self, text: str) -> str:
