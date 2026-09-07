@@ -32,6 +32,7 @@
         <button type="button" data-export="entities" title="Одна строка на каждое упоминание прилагательного. Excel: Данные → Из текста, разделитель — запятая">entities.csv</button>
         <button type="button" data-export="entities-summary" title="Одна строка на сущность со всеми её прилагательными">entities-summary.csv</button>
         <button type="button" data-export="tokens" title="Все слова с леммой, частью речи, признаками и синтаксической связью">tokens.csv</button>
+        <button type="button" data-export="sentences" title="Предложения с числом слов и границами в тексте">sentences.csv</button>
         <button type="button" data-export="json" title="Полный ответ /api/analyze">analysis.json</button>
       </div>
       <details class="panel" data-panel="pos">
@@ -43,6 +44,17 @@
         </table>
         </div>
 
+      </details>
+
+      <details class="panel" data-panel="lengths">
+        <summary><h2>Длина предложений</h2></summary>
+        <div class="panel-body">
+        <p class="hint" id="length-summary"></p>
+        <table id="length-table" class="histogram">
+          <thead><tr><th>Слов в предложении</th><th>Предложений</th><th>Доля</th><th class="bar-col"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        </div>
       </details>
 
       <details class="panel" data-panel="top">
@@ -154,6 +166,9 @@
       tokens: d => download('tokens.csv', csv(
         ['id', 'Предложение', 'Слово', 'Лемма', 'Часть речи', 'Тег UD', 'Признаки', 'Вершина', 'Связь', 'NER'],
         d.tokens.map(t => [t.id, t.sent_id, t.text, t.lemma, t.pos, t.ud_pos, feats(t), t.head_id, t.rel, t.ner])), 'text/csv'),
+      sentences: d => download('sentences.csv', csv(
+        ['id', 'Слов', 'Начало', 'Конец', 'Текст'],
+        d.sentences.map(se => [se.id, se.words, se.start, se.stop, se.text])), 'text/csv'),
       json: d => download('analysis.json', JSON.stringify(d), 'application/json'),
     };
     document.getElementById('export').addEventListener('click', (e) => {
@@ -232,7 +247,9 @@
       sentences = Object.fromEntries(data.sentences.map(se => [se.id, se]));
       document.getElementById('summary').replaceChildren(
         stat('Предложений', s.sentences), stat('Токенов', s.total_tokens),
-        stat('Слов', s.word_tokens), stat('Уникальных лемм', s.unique_lemmas));
+        stat('Слов', s.word_tokens), stat('Уникальных лемм', s.unique_lemmas),
+        stat('Слов в предложении', s.sentence_lengths.count ? s.sentence_lengths.mean : '—'));
+      renderLengths(s.sentence_lengths);
 
       const posBody = document.querySelector('#pos-table tbody');
       posBody.replaceChildren(...s.pos_counts.map(p => el('tr', {},
@@ -414,6 +431,26 @@
       }
       node.append(sentence.slice(cursor));
       return node;
+    }
+
+    // Sentence-length histogram: one row per bin, the bar is a plain div scaled to the largest bin.
+    function renderLengths(d) {
+      const summary = document.getElementById('length-summary');
+      const body = document.querySelector('#length-table tbody');
+      if (!d.count) {
+        summary.textContent = 'Предложений со словами не найдено.';
+        body.replaceChildren();
+        return;
+      }
+      summary.textContent = `Предложений: ${d.count} · слов в предложении: от ${d.min} до ${d.max}, `
+        + `медиана ${d.median}, в среднем ${d.mean}`;
+      const max = Math.max(...d.histogram.map(h => h.count));
+      body.replaceChildren(...d.histogram.map(h => el('tr', {},
+        el('td', {}, h.label),
+        el('td', { class: 'num' }, String(h.count)),
+        el('td', { class: 'num' }, h.share + ' %'),
+        el('td', { class: 'bar-col', title: `${h.label} слов: ${h.count} предл. (${h.share} %)` },
+          el('div', { class: 'bar', style: `width:${max ? Math.round(100 * h.count / max) : 0}%` })))));
     }
 
     function stat(label, value) {

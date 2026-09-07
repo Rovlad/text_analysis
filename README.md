@@ -3,7 +3,9 @@
 Paste a text or upload a `.txt` file and get:
 
 * **Stage 1** – a part-of-speech tag for every word plus summary statistics
-  (how many nouns, verbs, adjectives, … the text contains);
+  (how many nouns, verbs, adjectives, … the text contains), and the length of
+  every sentence in words with its distribution (min, max, mean, median and a
+  histogram); punctuation and symbols are tokens but never words;
 * the ten most frequent nouns, verbs, adjectives, adverbs, participles and
   gerunds (причастия, деепричастия), counted by lemma;
 * **Stage 2** – for every person or object mentioned, the adjectives that
@@ -54,7 +56,7 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}`, plus an optional
 ```json
 {
   "text": "…",
-  "sentences": [{"id": 1, "text": "…", "start": 0, "stop": 45}],
+  "sentences": [{"id": 1, "text": "…", "start": 0, "stop": 45, "words": 8}],
   "tokens": [{"id": "1_1", "sent_id": 1, "text": "Старый", "start": 0, "stop": 6,
               "pos": "ADJ", "ud_pos": "ADJ", "lemma": "старый",
               "feats": {"Case": "Nom", "Gender": "Masc", "Number": "Sing"},
@@ -63,7 +65,11 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}`, plus an optional
   "stats": {"total_tokens": 20, "word_tokens": 18, "sentences": 2, "unique_lemmas": 16,
             "pos_counts": [{"pos": "NOUN", "label": "существительное", "count": 5, "share": 27.8}],
             "top_words": [{"key": "noun", "label": "существительные", "total": 5,
-                           "words": [{"word": "профессор", "count": 2}]}]},
+                           "words": [{"word": "профессор", "count": 2}]}],
+            "sentence_lengths": {"count": 2, "min": 8, "max": 10, "mean": 9.0, "median": 9.0,
+                                 "lengths": [{"words": 8, "count": 1}, {"words": 10, "count": 1}],
+                                 "histogram": [{"from": 1, "to": 5, "label": "1–5", "count": 0, "share": 0.0},
+                                               {"from": 6, "to": 10, "label": "6–10", "count": 2, "share": 100.0}]}},
   "entities": [{"key": "профессор", "label": "профессор", "kind": "person", "kind_label": "лицо",
                 "ner": null, "mentions": 2, "adjective_count": 2,
                 "pronoun_mentions": 1,

@@ -82,6 +82,11 @@ details.panel > .panel-body > :first-child { margin-top: 0; }
 details.panel .panel-body thead th { position: sticky; top: 0; z-index: 1; }
 details.panel .entity { background: var(--bg); }
 
+/* Sentence-length histogram: bars are the data; text stays in text colours */
+table.histogram .bar-col { width: 45%; padding-right: 1rem; }
+table.histogram .bar { height: 14px; background: var(--accent); border-radius: 0 4px 4px 0; min-width: 2px; }
+table.histogram tr:hover .bar { opacity: .85; }
+
 /* Frequency lists */
 .top-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; }
 .top-col h3 { margin: 0 0 .4rem; font-size: .95rem; }

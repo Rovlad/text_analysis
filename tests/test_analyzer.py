@@ -113,3 +113,34 @@ def test_single_line_breaks_do_not_split_sentences():
     from tests.test_adjectives import VERSE
     result = get_analyzer().analyze(VERSE)
     assert [(s.start, s.stop) for s in result.sentences] == [(0, 88), (89, 166), (167, 194)]
+
+
+def test_sentence_lengths():
+    text = "Кот спал. Старый профессор медленно шёл по тихой улице, думая о книге. Да!"
+    result = get_analyzer().analyze(text)
+    assert [s.words for s in result.sentences] == [2, 10, 1]
+    d = result.stats.sentence_lengths
+    assert (d["count"], d["min"], d["max"], d["mean"], d["median"]) == (3, 1, 10, 4.3, 2)
+    assert d["lengths"] == [{"words": 1, "count": 1}, {"words": 2, "count": 1}, {"words": 10, "count": 1}]
+    assert [(h["label"], h["count"]) for h in d["histogram"]] == [("1–5", 2), ("6–10", 1)]
+    assert sum(h["share"] for h in d["histogram"]) == 100.0
+    # a punctuation-only sentence has no words and is left out of the distribution
+    result = get_analyzer().analyze("Пришла зима.\n\n…")
+    assert [s.words for s in result.sentences] == [2, 0] and result.stats.sentence_lengths["count"] == 1
+
+
+def test_digits_are_numerals():
+    """The tagger reads "1902" in "в 1902 году" as an ordinal adjective."""
+    result = get_analyzer().analyze("В 1902 году он уехал. Было 30 матросов и 3.14 метра.")
+    digits = {t.text: t.pos for t in result.tokens if t.text[0].isdigit()}
+    assert digits == {"1902": "NUM", "30": "NUM", "3.14": "NUM"}
+    top = {g["key"]: [w["word"] for w in g["words"]] for g in result.stats.top_words}
+    assert "1902" not in top["adjective"]
+
+
+def test_pronominal_adjectives_not_in_top_list():
+    result = get_analyzer().analyze("Он сам пришёл. Такой тёмный вечер. Весь день сам он молчал.")
+    top = {g["key"]: [w["word"] for w in g["words"]] for g in result.stats.top_words}
+    assert top["adjective"] in (["тёмный"], ["темный"])
+    # the tag itself is left alone: "сам" still counts as an adjective in the POS statistics
+    assert {t.pos for t in result.tokens if t.text == "сам"} == {"ADJ"}

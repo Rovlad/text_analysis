@@ -9,6 +9,7 @@ on top of a single pass over the text.
 from __future__ import annotations
 
 import re
+import statistics
 import threading
 from collections import Counter
 from dataclasses import dataclass, field, asdict
@@ -25,7 +26,7 @@ from natasha import (
 from natasha.segment import Segmenter, Sent
 from razdel import sentenize
 
-from .adjectives import EntityAdjectives, collect_adjectives, map_tokens_to_spans, sort_key
+from .adjectives import NON_DESCRIPTIVE, EntityAdjectives, collect_adjectives, map_tokens_to_spans, sort_key
 
 # Universal Dependencies POS tags emitted by slovnet, plus two derived tags for the
 # traditional Russian classes that UD folds into VERB/ADJ: PRT (причастие) and
@@ -56,6 +57,8 @@ POS_LABELS: dict[str, str] = {
 NON_WORD_POS = {"PUNCT", "SYM"}
 
 TOP_WORDS_LIMIT = 10
+# sentence-length histogram bins (words per sentence): (from, to), the last one is open
+LENGTH_BINS = [(1, 5), (6, 10), (11, 15), (16, 20), (21, 25), (26, 30), (31, 40), (41, 50), (51, None)]
 
 SENTENCE_END = ".!?…"
 # a line-initial capital followed by lowercase letters, or a one-letter word ("И")
@@ -74,6 +77,8 @@ _UD_FOR_OC = {
     "PRTF": {"ADJ", "VERB"}, "PRTS": {"ADJ", "VERB"},   # participles go either way
 }
 _CORRECTABLE = {"NOUN", "ADJ", "VERB", "PROPN"}
+# a number written in digits (1902, 3.14, 10:30, 1/2); "1902-го" or "XX" are not matched
+_DIGITS = re.compile(r"^\d+([.,:/]\d+)*$")
 _PARAGRAPH_BREAK = re.compile(r"\n[ \t\r]*\n")   # a blank line
 
 
@@ -116,6 +121,7 @@ class Sentence:
     text: str
     start: int
     stop: int
+    words: int = 0     # tokens that are not punctuation or symbols
 
 
 @dataclass
@@ -136,6 +142,7 @@ class Stats:
     unique_lemmas: int
     pos_counts: list[dict[str, Any]]   # sorted by count desc
     top_words: list[dict[str, Any]] = field(default_factory=list)  # per word class, see _top_words
+    sentence_lengths: dict[str, Any] = field(default_factory=dict)  # see _sentence_lengths
 
 
 _WORD_CLASS_FOR_POS = {
@@ -232,6 +239,8 @@ class RussianAnalyzer:
         derived_pos: dict[str, str] = {}   # token id -> PRT / CONV where applicable
         whole_spans = {(s.start, s.stop) for s in doc.spans}
         for token in doc.tokens:
+            if _DIGITS.match(token.text):
+                token.pos = "NUM"   # the news-trained tagger reads "1902" (as in "в 1902 году") as an ordinal ADJ
             self._fix_pos_from_dictionary(token, is_name=(token.start, token.stop) in whole_spans)
             token.lemmatize(self.morph_vocab)
             derived = self._derived_pos(token)
@@ -273,12 +282,15 @@ class RussianAnalyzer:
             span = span_of.get(t.id)
             if span is not None:
                 t.ner = span.type
+        words_per_sentence = Counter(t.sent_id for t in tokens if t.pos not in NON_WORD_POS)
+        for sentence in sentences:
+            sentence.words = words_per_sentence.get(sentence.id, 0)
         return AnalysisResult(
             text=text,
             sentences=sentences,
             tokens=tokens,
             spans=spans,
-            stats=self._stats(tokens, len(sentences)),
+            stats=self._stats(tokens, sentences),
             entities=collect_adjectives(tokens, spans, span_of, resolve_pronouns=resolve_pronouns),
         )
 
@@ -372,7 +384,7 @@ class RussianAnalyzer:
         inflected = form.inflect({"Nom", "Sing", "Masc"})
         return inflected.word if inflected else lemma
 
-    def _stats(self, tokens: list[Token], n_sentences: int) -> Stats:
+    def _stats(self, tokens: list[Token], sentences: list[Sentence]) -> Stats:
         counts = Counter(t.pos for t in tokens)
         word_tokens = [t for t in tokens if t.pos not in NON_WORD_POS]
         n_words = len(word_tokens)
@@ -392,18 +404,48 @@ class RussianAnalyzer:
         return Stats(
             total_tokens=len(tokens),
             word_tokens=n_words,
-            sentences=n_sentences,
+            sentences=len(sentences),
             unique_lemmas=len({(t.lemma or t.text).lower() for t in word_tokens}),
             pos_counts=pos_counts,
             top_words=self._top_words(tokens),
+            sentence_lengths=self._sentence_lengths(sentences),
         )
+
+    @staticmethod
+    def _sentence_lengths(sentences: list[Sentence]) -> dict[str, Any]:
+        """Distribution of sentence length in words: summary numbers, a count per
+        exact length and a histogram over LENGTH_BINS (trailing empty bins dropped).
+        Sentences without a single word (a lone «…») are left out."""
+        lengths = sorted(s.words for s in sentences if s.words > 0)
+        if not lengths:
+            return {"count": 0, "min": 0, "max": 0, "mean": 0, "median": 0, "lengths": [], "histogram": []}
+        n = len(lengths)
+        histogram = []
+        for lo, hi in LENGTH_BINS:
+            count = sum(1 for x in lengths if x >= lo and (hi is None or x <= hi))
+            histogram.append({
+                "from": lo, "to": hi, "label": f"{lo}–{hi}" if hi else f"{lo}+",
+                "count": count, "share": round(100 * count / n, 1),
+            })
+        while len(histogram) > 1 and histogram[-1]["count"] == 0:
+            histogram.pop()
+        return {
+            "count": n,
+            "min": lengths[0],
+            "max": lengths[-1],
+            "mean": round(statistics.fmean(lengths), 1),
+            "median": statistics.median(lengths),
+            "lengths": [{"words": w, "count": c} for w, c in sorted(Counter(lengths).items())],
+            "histogram": histogram,
+        }
 
     def _top_words(self, tokens: list[Token], limit: int = TOP_WORDS_LIMIT) -> list[dict[str, Any]]:
         """The most frequent words of each class, counted by lowercased lemma
         (gerunds by their own form, since their lemma is the infinitive).
         A word is shown capitalised when every occurrence was tagged as a
         proper noun and the dictionary knows it as a name ("Петров"), so a
-        sentence-initial "Кот" still merges with "кот"."""
+        sentence-initial "Кот" still merges with "кот". Pronominal adjectives
+        ("сам", "такой", "весь") are not listed among adjectives."""
         counters: dict[str, Counter] = {key: Counter() for key in WORD_CLASS_LABELS}
         common: set[str] = set()   # words seen at least once as a common noun
         for t in tokens:
@@ -411,6 +453,8 @@ class RussianAnalyzer:
             if cls is None:
                 continue
             word = (t.text if cls == "gerund" else (t.lemma or t.text)).lower()
+            if cls == "adjective" and word in NON_DESCRIPTIVE:
+                continue
             counters[cls][word] += 1
             if t.pos != "PROPN":
                 common.add(word)
