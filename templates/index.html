@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Анализ русского текста</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main>
+    <h1>Анализ русского текста</h1>
+    <p class="hint">Вставьте текст или загрузите файл <code>.txt</code>. Каждому слову будет присвоена часть речи, а ниже появится сводная статистика.</p>
+
+    <form id="form">
+      <textarea id="text" name="text" rows="10" placeholder="Вставьте текст сюда…"></textarea>
+      <div class="row">
+        <label class="file">
+          <input type="file" id="file" name="file" accept=".txt,text/plain">
+          <span id="file-name">Загрузить .txt</span>
+        </label>
+        <button type="submit" id="submit">Анализировать</button>
+        <span id="status"></span>
+      </div>
+    </form>
+
+    <section id="results" hidden>
+      <h2>Статистика</h2>
+      <div class="summary" id="summary"></div>
+      <table id="pos-table">
+        <thead><tr><th>Часть речи</th><th>Тег</th><th>Количество</th><th>Доля</th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <h2>Разметка</h2>
+      <div class="legend" id="legend"></div>
+      <div id="tagged"></div>
+
+      <h2>Таблица слов</h2>
+      <table id="token-table">
+        <thead><tr><th>#</th><th>Слово</th><th>Лемма</th><th>Часть речи</th><th>Признаки</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    const POS_LABELS = {{ pos_labels | tojson }};
+    const form = document.getElementById('form');
+    const fileInput = document.getElementById('file');
+    const statusEl = document.getElementById('status');
+    const results = document.getElementById('results');
+
+    fileInput.addEventListener('change', () => {
+      document.getElementById('file-name').textContent = fileInput.files[0]?.name || 'Загрузить .txt';
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      statusEl.textContent = 'Анализ…';
+      document.getElementById('submit').disabled = true;
+      try {
+        const resp = await fetch('/api/analyze', { method: 'POST', body: new FormData(form) });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        render(data);
+        statusEl.textContent = '';
+      } catch (err) {
+        statusEl.textContent = 'Ошибка: ' + err.message;
+      } finally {
+        document.getElementById('submit').disabled = false;
+      }
+    });
+
+    function el(tag, attrs = {}, ...children) {
+      const node = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'class') node.className = v; else if (k === 'title') node.title = v; else node.setAttribute(k, v);
+      }
+      for (const c of children) node.append(c);
+      return node;
+    }
+
+    function render(data) {
+      const s = data.stats;
+      document.getElementById('summary').replaceChildren(
+        stat('Предложений', s.sentences), stat('Токенов', s.total_tokens),
+        stat('Слов', s.word_tokens), stat('Уникальных лемм', s.unique_lemmas));
+
+      const posBody = document.querySelector('#pos-table tbody');
+      posBody.replaceChildren(...s.pos_counts.map(p => el('tr', {},
+        el('td', {}, el('span', { class: 'pos pos-' + p.pos }, p.label)),
+        el('td', {}, el('code', {}, p.pos)),
+        el('td', { class: 'num' }, String(p.count)),
+        el('td', { class: 'num' }, p.share + ' %'))));
+
+      const seen = new Set(s.pos_counts.map(p => p.pos));
+      document.getElementById('legend').replaceChildren(...[...seen].map(pos =>
+        el('span', { class: 'pos pos-' + pos }, pos + ' — ' + (POS_LABELS[pos] || pos))));
+
+      // Tagged text: rebuild from character offsets so original spacing is preserved.
+      const tagged = document.getElementById('tagged');
+      const frag = document.createDocumentFragment();
+      let cursor = 0;
+      for (const t of data.tokens) {
+        if (t.start > cursor) frag.append(data.text.slice(cursor, t.start));
+        const feats = Object.entries(t.feats).map(([k, v]) => k + '=' + v).join(' ');
+        frag.append(el('span', { class: 'tok pos-' + t.pos, title: `${t.pos_label}${t.lemma ? ' · лемма: ' + t.lemma : ''}${feats ? ' · ' + feats : ''}` },
+          t.text, el('sub', {}, t.pos)));
+        cursor = t.stop;
+      }
+      if (cursor < data.text.length) frag.append(data.text.slice(cursor));
+      tagged.replaceChildren(frag);
+
+      const tokBody = document.querySelector('#token-table tbody');
+      tokBody.replaceChildren(...data.tokens.filter(t => t.pos !== 'PUNCT').map((t, i) => el('tr', {},
+        el('td', { class: 'num' }, String(i + 1)),
+        el('td', {}, t.text),
+        el('td', {}, t.lemma || ''),
+        el('td', {}, el('span', { class: 'pos pos-' + t.pos }, t.pos_label)),
+        el('td', { class: 'feats' }, Object.entries(t.feats).map(([k, v]) => k + '=' + v).join(', ')))));
+
+      results.hidden = false;
+      results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function stat(label, value) {
+      return el('div', { class: 'stat' }, el('div', { class: 'value' }, String(value)), el('div', { class: 'label' }, label));
+    }
+  </script>
+</body>
+</html>

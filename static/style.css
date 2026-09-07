@@ -1,0 +1,41 @@
+:root {
+  --bg: #fafaf7; --fg: #1f2328; --muted: #656d76; --border: #d8dde3; --accent: #1f5fbf;
+  --NOUN: #dbeafe; --PROPN: #c7d2fe; --ADJ: #fde68a; --VERB: #fecaca; --AUX: #fecdd3;
+  --ADV: #d9f99d; --PRON: #e9d5ff; --DET: #f5d0fe; --NUM: #fed7aa; --ADP: #e5e7eb;
+  --CCONJ: #cffafe; --SCONJ: #a5f3fc; --PART: #f3e8ff; --INTJ: #fbcfe8; --PUNCT: transparent;
+  --SYM: #e5e7eb; --X: #e5e7eb;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 960px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+h2 { font-size: 1.15rem; margin: 2rem 0 .75rem; }
+.hint { color: var(--muted); margin: 0 0 1rem; }
+textarea { width: 100%; padding: .75rem; font: inherit; border: 1px solid var(--border); border-radius: 8px; background: #fff; resize: vertical; }
+.row { display: flex; align-items: center; gap: .75rem; margin-top: .75rem; flex-wrap: wrap; }
+.file { display: inline-flex; align-items: center; padding: .5rem .9rem; border: 1px dashed var(--border); border-radius: 8px; cursor: pointer; color: var(--muted); }
+.file input { display: none; }
+button { padding: .55rem 1.1rem; font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 8px; cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
+#status { color: var(--muted); }
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+.stat { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: .75rem 1rem; }
+.stat .value { font-size: 1.5rem; font-weight: 700; }
+.stat .label { color: var(--muted); font-size: .85rem; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+th, td { padding: .45rem .7rem; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: #f3f4f6; font-weight: 600; font-size: .85rem; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.feats { color: var(--muted); font-size: .85rem; }
+.pos { display: inline-block; padding: .05rem .45rem; border-radius: 4px; font-size: .85rem; }
+.legend { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .75rem; }
+#tagged { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1rem; white-space: pre-wrap; line-height: 2.1; }
+.tok { padding: .1rem .25rem; border-radius: 4px; cursor: help; }
+.tok sub { font-size: .6em; color: var(--muted); margin-left: .15em; }
+.tok.pos-PUNCT sub { display: none; }
+.pos-NOUN { background: var(--NOUN); } .pos-PROPN { background: var(--PROPN); } .pos-ADJ { background: var(--ADJ); }
+.pos-VERB { background: var(--VERB); } .pos-AUX { background: var(--AUX); } .pos-ADV { background: var(--ADV); }
+.pos-PRON { background: var(--PRON); } .pos-DET { background: var(--DET); } .pos-NUM { background: var(--NUM); }
+.pos-ADP { background: var(--ADP); } .pos-CCONJ { background: var(--CCONJ); } .pos-SCONJ { background: var(--SCONJ); }
+.pos-PART { background: var(--PART); } .pos-INTJ { background: var(--INTJ); } .pos-PUNCT { background: var(--PUNCT); }
+.pos-SYM { background: var(--SYM); } .pos-X { background: var(--X); }

@@ -1,0 +1,7 @@
+# NLP core: Natasha bundles razdel (tokenizer), slovnet (morph/syntax/NER models),
+# navec (embeddings), yargy (rule-based extraction) and pymorphy2 (lemmatizer dictionary).
+natasha==1.6.0
+# pymorphy2 (natasha's lemmatizer) imports pkg_resources, which setuptools removed in 80.0.
+setuptools<80
+flask>=3.0
+pytest>=8.0

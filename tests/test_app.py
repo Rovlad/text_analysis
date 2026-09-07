@@ -1,0 +1,42 @@
+import io
+
+import pytest
+
+from app import app
+
+
+@pytest.fixture
+def client():
+    app.config["TESTING"] = True
+    return app.test_client()
+
+
+def test_index(client):
+    assert client.get("/").status_code == 200
+
+
+def test_analyze_text(client):
+    resp = client.post("/api/analyze", data={"text": "Кошка спит."})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert [t["pos"] for t in data["tokens"]] == ["NOUN", "VERB", "PUNCT"]
+    assert data["stats"]["sentences"] == 1
+
+
+def test_analyze_json(client):
+    resp = client.post("/api/analyze", json={"text": "Кошка спит."})
+    assert resp.status_code == 200
+
+
+def test_analyze_file_utf8_and_cp1251(client):
+    for enc in ("utf-8", "cp1251"):
+        data = {"file": (io.BytesIO("Кошка спит.".encode(enc)), "in.txt")}
+        resp = client.post("/api/analyze", data=data, content_type="multipart/form-data")
+        assert resp.status_code == 200, enc
+        assert resp.get_json()["tokens"][0]["text"] == "Кошка"
+
+
+def test_empty_text_rejected(client):
+    resp = client.post("/api/analyze", data={"text": "   "})
+    assert resp.status_code == 400
+    assert "error" in resp.get_json()
