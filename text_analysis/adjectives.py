@@ -32,9 +32,17 @@ OBJECT_RELS = ("obj", "iobj")
 NOMINAL_RELS = {"nsubj", "nsubj:pass", "obj", "iobj", "obl", "nmod"}
 MAX_CONJ_DEPTH = 5
 # tags the NER tagger sometimes swallows at the edge of a name ("Старый Петров")
-NAME_EDGE_POS = {"ADJ", "PRT", "DET"}
+NAME_EDGE_POS = {"ADJ", "PRT", "DET", "NUM", "PUNCT", "SYM", "X"}
 
 KIND_LABELS = {"person": "лицо", "object": "предмет", "pronoun": "местоимение"}
+
+# pronoun coreference: how many sentences back an antecedent may be
+PRONOUN_WINDOW = 2
+PERSONAL_PRONOUNS = {"он", "она", "оно", "они"}
+RELATIVE_PRONOUN = "который"
+# words the tagger calls adjectives that do not describe anything
+NON_DESCRIPTIVE = {"сам", "самый", "весь", "такой", "какой", "этот", "тот", "свой",
+                   "каждый", "всякий", "любой", "другой", "иной", "некоторый"}
 
 
 @dataclass
@@ -44,10 +52,11 @@ class AdjectiveMention:
     token_id: str
     sent_id: int
     relation: str          # "attributive" | "predicative"
-    target_text: str       # surface form of the noun in this sentence
+    target_text: str       # surface form of the noun (or pronoun) in this sentence
     target_id: str         # id of the Occurrence this adjective belongs to
     start: int = 0         # character offsets of the adjective in the original text
     stop: int = 0
+    via: str | None = None  # "pronoun" when the target was a pronoun resolved to this entity
 
 
 @dataclass
@@ -58,6 +67,7 @@ class Occurrence:
     sent_id: int           # look the sentence up in AnalysisResult.sentences
     start: int = 0         # character offsets of the mention in the original text
     stop: int = 0
+    pronoun: bool = False  # a pronoun resolved to this entity
 
 
 @dataclass
@@ -78,9 +88,30 @@ class EntityAdjectives:
     adjective_count: int   # total adjective mentions
     adjectives: list[AdjectiveGroup] = field(default_factory=list)
     occurrences: list[Occurrence] = field(default_factory=list)
+    pronoun_mentions: int = 0   # occurrences that are pronouns resolved to this entity
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass
+class Mention:
+    """One occurrence of a noun, name or pronoun, as seen by pronoun resolution."""
+    token: Token
+    occ: Occurrence
+    key: str
+    label: str
+    kind: str
+    ner: str | None
+    gender: str | None
+    number: str | None
+    is_subject: bool
+    plural_pair: bool          # head of a coordinated pair ("Маша и Петя"), a target for "они"
+    antecedent: "Mention | None" = None
+
+    @property
+    def sent_id(self) -> int:
+        return self.token.sent_id
 
 
 @dataclass
@@ -157,6 +188,8 @@ class _Tree:
         person_types: dict[str, list[str]] = defaultdict(list)
         for key, toks in members.items():
             name, kept = _trim_name(span_at[key], toks)
+            if name.type != "PER" and not any(t.pos == "PROPN" for t in kept):
+                continue  # a common noun the tagger took for a place or organisation: not a name
             for t in kept:
                 self.name_of[t.id] = name
             if name.person:
@@ -340,16 +373,108 @@ def sort_key(word: str) -> str:
     return word.lower().replace("ё", "е")
 
 
+def _mentions(tree: _Tree, tokens: list[Token]) -> list[Mention]:
+    """Every noun, name and pronoun occurrence in text order (a multi-token name once)."""
+    mentions: list[Mention] = []
+    seen: set[str] = set()
+    for t in tokens:
+        if t.pos not in TARGET_POS:
+            continue
+        m = _mention(tree, t)
+        if m is None or m.occ.id in seen:
+            continue
+        seen.add(m.occ.id)
+        mentions.append(m)
+    return mentions
+
+
+def _mention(tree: _Tree, t: Token) -> Mention | None:
+    key, label, kind, ner = tree.entity_key(t)
+    if len(key) < 2:
+        return None  # a stray letter ("а", "и") that the tagger took for a noun
+    pair = any(c.rel == "conj" and c.pos in ("NOUN", "PROPN") for c in tree.children.get(t.id, ()))
+    return Mention(
+        token=t, occ=tree.occurrence(t), key=key, label=label, kind=kind, ner=ner,
+        gender=t.feats.get("Gender"), number=t.feats.get("Number"),
+        is_subject=t.rel in SUBJECT_RELS, plural_pair=pair,
+    )
+
+
+def _pronoun_agrees(pron: Mention, cand: Mention) -> bool:
+    if pron.number == "Plur":
+        return cand.number == "Plur" or cand.plural_pair
+    if cand.number == "Plur":
+        return False
+    return not (pron.gender and cand.gender and pron.gender != cand.gender)
+
+
+def _resolve_pronouns(tree: _Tree, mentions: list[Mention]) -> None:
+    """Rule-based coreference for third-person pronouns: the best-scoring earlier
+    mention within PRONOUN_WINDOW sentences that agrees in number and gender,
+    preferring the same sentence, subjects, persons (objects for "оно") and a
+    noun already referred to in this sentence. Relative pronouns ("которая")
+    take the noun their clause modifies. Unresolved pronouns stay pronouns."""
+    by_occ = {m.occ.id: m for m in mentions}
+    referred: dict[int, set[str]] = defaultdict(set)   # sentence -> antecedent occurrence ids
+    for i, m in enumerate(mentions):
+        if m.kind != "pronoun":
+            continue
+        lemma = (m.token.lemma or m.token.text).lower()
+        if lemma == RELATIVE_PRONOUN:
+            m.antecedent = _relative_antecedent(tree, m.token, by_occ)
+        elif lemma in PERSONAL_PRONOUNS and m.token.feats.get("Person") == "3":
+            m.antecedent = _personal_antecedent(m, mentions[:i], referred[m.sent_id])
+        if m.antecedent is not None:
+            referred[m.sent_id].add(m.antecedent.occ.id)
+
+
+def _relative_antecedent(tree: _Tree, pron: Token, by_occ: dict[str, Mention]) -> Mention | None:
+    node = pron
+    for _ in range(MAX_CONJ_DEPTH):
+        node = tree.head(node)
+        if node is None:
+            return None
+        if node.rel in ("acl:relcl", "acl"):
+            noun = tree.head(node)
+            if noun is None:
+                return None
+            m = by_occ.get(tree.occurrence(noun).id)
+            return m if m is not None and m.kind != "pronoun" else None
+    return None
+
+
+def _personal_antecedent(pron: Mention, earlier: list[Mention], referred: set[str]) -> Mention | None:
+    wanted_kind = "object" if pron.gender == "Neut" and pron.number != "Plur" else "person"
+    best, best_score = None, None
+    for cand in reversed(earlier):            # most recent first, so ties keep the nearest
+        distance = pron.sent_id - cand.sent_id
+        if distance > PRONOUN_WINDOW:
+            break
+        if cand.kind == "pronoun" or not _pronoun_agrees(pron, cand):
+            continue
+        score = (PRONOUN_WINDOW + 1 - distance) + 2 * cand.is_subject \
+            + 2 * (cand.kind == wanted_kind) + (cand.occ.id in referred)
+        if best is None or score > best_score:
+            best, best_score = cand, score
+    return best
+
+
 def collect_adjectives(
-    tokens: list[Token], spans: list[Span], span_of: dict[str, Span] | None = None
+    tokens: list[Token], spans: list[Span], span_of: dict[str, Span] | None = None,
+    resolve_pronouns: bool = True,
 ) -> list[EntityAdjectives]:
     """``span_of`` (token id -> span) may be passed when the caller has already
-    computed it with :func:`map_tokens_to_spans`."""
+    computed it with :func:`map_tokens_to_spans`. With ``resolve_pronouns`` the
+    adjectives of "он"/"она"/"они"/"который" go to the noun they refer to."""
     tree = _Tree(tokens, spans, span_of)
+
+    mentions = _mentions(tree, tokens)
+    if resolve_pronouns:
+        _resolve_pronouns(tree, mentions)
+    by_occ: dict[str, Mention] = {m.occ.id: m for m in mentions}
 
     entities: dict[str, EntityAdjectives] = {}
     groups: dict[str, dict[str, AdjectiveGroup]] = defaultdict(dict)
-    target_ids: set[str] = set()   # tokens something was linked to (substantivised adjectives included)
 
     for adj in tokens:
         # adjectives, plus participles the tagger itself treated as adjectives ("потрёпанную книгу")
@@ -357,44 +482,53 @@ def collect_adjectives(
             continue
         if not any(ch.isalpha() for ch in adj.text):
             continue  # "1" in "Глава 1" tagged as an adjective
+        lemma = (adj.lemma or adj.text).lower()
+        if lemma in NON_DESCRIPTIVE:
+            continue
         resolved = tree.resolve_target(adj)
         if resolved is None:
             continue
         target, relation = resolved
-        target_ids.add(target.id)
-        key, label, kind, ner = tree.entity_key(target)
-        if len(key) < 2:
-            continue  # a stray letter ("а", "и") that the tagger took for a noun
+        mention = by_occ.get(tree.occurrence(target).id)
+        if mention is None:                      # a substantivised adjective ("больной")
+            mention = _mention(tree, target)
+            if mention is None:
+                continue
+            mentions.append(mention)
+            by_occ[mention.occ.id] = mention
+        entity_mention = mention.antecedent or mention
+        key = entity_mention.key
         if key not in entities:
             entities[key] = EntityAdjectives(
-                key=key, label=label, kind=kind, kind_label=KIND_LABELS[kind],
-                ner=ner, mentions=0, adjective_count=0,
+                key=key, label=entity_mention.label, kind=entity_mention.kind,
+                kind_label=KIND_LABELS[entity_mention.kind], ner=entity_mention.ner,
+                mentions=0, adjective_count=0,
             )
-        lemma = (adj.lemma or adj.text).lower()
         group = groups[key].setdefault(lemma, AdjectiveGroup(lemma=lemma, count=0))
         group.count += 1
         group.mentions.append(AdjectiveMention(
             lemma=lemma, text=adj.text, token_id=adj.id, sent_id=adj.sent_id,
-            relation=relation, target_text=target.text,
-            target_id=tree.occurrence(target).id, start=adj.start, stop=adj.stop,
+            relation=relation, target_text=target.text, target_id=mention.occ.id,
+            start=adj.start, stop=adj.stop,
+            via="pronoun" if mention.antecedent is not None else None,
         ))
 
-    # Every occurrence of each entity, with or without adjectives (a multi-token name counts once).
-    seen: set[str] = set()
-    for t in tokens:
-        if t.pos not in TARGET_POS and t.id not in target_ids:
+    # Every occurrence of each entity, with or without adjectives, resolved pronouns included.
+    for m in mentions:
+        entity_mention = m.antecedent or m
+        entity = entities.get(entity_mention.key)
+        if entity is None:
             continue
-        key = tree.entity_key(t)[0]
-        if key not in entities:
-            continue
-        occ = tree.occurrence(t)
-        if occ.id in seen:
-            continue
-        seen.add(occ.id)
-        entities[key].occurrences.append(occ)
+        occ = m.occ
+        if m.antecedent is not None:
+            occ = Occurrence(id=occ.id, text=occ.text, sent_id=occ.sent_id,
+                             start=occ.start, stop=occ.stop, pronoun=True)
+        entity.occurrences.append(occ)
 
     for key, entity in entities.items():
+        entity.occurrences.sort(key=lambda o: o.start)
         entity.mentions = len(entity.occurrences)
+        entity.pronoun_mentions = sum(o.pronoun for o in entity.occurrences)
         entity.adjectives = sorted(groups[key].values(), key=lambda g: sort_key(g.lemma))
         entity.adjective_count = sum(g.count for g in entity.adjectives)
 

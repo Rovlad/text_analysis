@@ -46,3 +46,13 @@ def test_json_is_compact_utf8(client):
     raw = client.post("/api/analyze", json={"text": "Кошка спит."}).get_data()
     assert "Кошка".encode() in raw       # not \u-escaped
     assert b"\n" not in raw.rstrip(b"\n")  # not pretty-printed (Flask adds one trailing newline)
+
+
+def test_resolve_pronouns_flag(client):
+    text = "Старый профессор шёл по улице. Он был усталым."
+    on = client.post("/api/analyze", data={"text": text}).get_json()
+    off = client.post("/api/analyze", data={"text": text, "resolve_pronouns": "0"}).get_json()
+    assert {e["key"] for e in on["entities"]} == {"профессор"}
+    assert "он" in {e["key"] for e in off["entities"]}
+    off_json = client.post("/api/analyze", json={"text": text, "resolve_pronouns": False}).get_json()
+    assert "он" in {e["key"] for e in off_json["entities"]}

@@ -21,8 +21,9 @@ from natasha import (
     NewsMorphTagger,
     NewsNERTagger,
     NewsSyntaxParser,
-    Segmenter,
 )
+from natasha.segment import Segmenter, Sent
+from razdel import sentenize
 
 from .adjectives import EntityAdjectives, collect_adjectives, map_tokens_to_spans, sort_key
 
@@ -73,6 +74,24 @@ _UD_FOR_OC = {
     "PRTF": {"ADJ", "VERB"}, "PRTS": {"ADJ", "VERB"},   # participles go either way
 }
 _CORRECTABLE = {"NOUN", "ADJ", "VERB", "PROPN"}
+_PARAGRAPH_BREAK = re.compile(r"\n[ \t\r]*\n")   # a blank line
+
+
+class ParagraphSegmenter(Segmenter):
+    """razdel sentences, except that a blank line always ends one, so a heading
+    without a period («Глава 2»), a stanza or a paragraph is never merged into
+    the sentence that follows it. Offsets stay absolute; single line breaks are
+    not boundaries (verse sentences span lines)."""
+
+    def sentenize(self, text):
+        pos = 0
+        for m in [*_PARAGRAPH_BREAK.finditer(text), None]:
+            end = m.start() if m else len(text)
+            chunk = text[pos:end]
+            if chunk.strip():
+                for s in sentenize(chunk):
+                    yield Sent(pos + s.start, pos + s.stop, s.text)
+            pos = m.end() if m else end
 
 
 @dataclass
@@ -129,6 +148,28 @@ _WORD_CLASS_FOR_POS = {
 }
 
 
+def _clip_spans_to_sentences(spans: list[Span], sentences: list[Sentence], text: str) -> list[Span]:
+    """The NER tagger sees the whole text, so a span can run across a sentence
+    boundary («Глава 2 ⏎⏎ Старый профессор»); cut such spans at the boundary and
+    keep the pieces that contain letters (their normal form is the surface text)."""
+    out: list[Span] = []
+    for span in spans:
+        pieces = [s for s in sentences if s.start < span.stop and s.stop > span.start]
+        if len(pieces) <= 1:
+            out.append(span)
+            continue
+        for sent in pieces:
+            start, stop = max(span.start, sent.start), min(span.stop, sent.stop)
+            while start < stop and text[start].isspace():
+                start += 1
+            while stop > start and text[stop - 1].isspace():
+                stop -= 1
+            piece = text[start:stop]
+            if any(ch.isalpha() for ch in piece):
+                out.append(Span(start=start, stop=stop, type=span.type, text=piece, normal=piece))
+    return out
+
+
 def _word_class(token: Token) -> str | None:
     """Traditional Russian word classes used for the frequency lists."""
     return _WORD_CLASS_FOR_POS.get(token.pos)
@@ -166,20 +207,21 @@ class RussianAnalyzer:
     """
 
     def __init__(self) -> None:
-        self.segmenter = Segmenter()
+        self.segmenter = ParagraphSegmenter()
         self.morph_vocab = MorphVocab()
         embedding = NewsEmbedding()
         self.morph_tagger = NewsMorphTagger(embedding)
         self.syntax_parser = NewsSyntaxParser(embedding)
         self.ner_tagger = NewsNERTagger(embedding)
 
-    def analyze(self, text: str, normalize_verse: bool = True) -> AnalysisResult:
+    def analyze(self, text: str, normalize_verse: bool = True, resolve_pronouns: bool = True) -> AnalysisResult:
         """Analyse ``text``.
 
         ``normalize_verse`` lowercases line-initial capitals that do not start a
         sentence (poetry and song lyrics), which otherwise mislead the
         news-trained parser. Offsets and reported token texts always refer to
-        the original text.
+        the original text. ``resolve_pronouns`` attributes adjectives of
+        "он"/"она"/"они"/"который" to the noun they refer to.
         """
         source = self._normalize_verse_case(text) if normalize_verse else text
         doc = Doc(source)
@@ -204,10 +246,11 @@ class RussianAnalyzer:
             Sentence(id=i, text=text[s.start:s.stop], start=s.start, stop=s.stop)
             for i, s in enumerate(doc.sents, start=1)
         ]
-        spans = [
-            Span(start=s.start, stop=s.stop, type=s.type, text=text[s.start:s.stop], normal=s.normal)
-            for s in doc.spans
-        ]
+        spans = _clip_spans_to_sentences(
+            [Span(start=s.start, stop=s.stop, type=s.type, text=text[s.start:s.stop], normal=s.normal)
+             for s in doc.spans],
+            sentences, text,
+        )
 
         tokens = [
             Token(
@@ -236,7 +279,7 @@ class RussianAnalyzer:
             tokens=tokens,
             spans=spans,
             stats=self._stats(tokens, len(sentences)),
-            entities=collect_adjectives(tokens, spans, span_of),
+            entities=collect_adjectives(tokens, spans, span_of, resolve_pronouns=resolve_pronouns),
         )
 
     def _normalize_verse_case(self, text: str) -> str:

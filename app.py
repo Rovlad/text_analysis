@@ -35,6 +35,18 @@ def _extract_text() -> str:
     return (request.form.get("text") or (request.get_json(silent=True) or {}).get("text") or "")
 
 
+def _flag(name: str, default: bool = True) -> bool:
+    """A boolean option from the form or the JSON body ("0", "false", "off" turn it off)."""
+    value = request.form.get(name)
+    if value is None:
+        value = (request.get_json(silent=True) or {}).get(name)
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in ("0", "false", "no", "off", "")
+
+
 @app.get("/")
 def index():
     return render_template("index.html", pos_labels=POS_LABELS)
@@ -53,7 +65,7 @@ def analyze():
     if len(text) > MAX_TEXT_CHARS:
         return jsonify(error=f"Текст слишком длинный (максимум {MAX_TEXT_CHARS} символов)."), 400
 
-    result = get_analyzer().analyze(text)
+    result = get_analyzer().analyze(text, resolve_pronouns=_flag("resolve_pronouns"))
     return jsonify(result.to_dict())
 
 

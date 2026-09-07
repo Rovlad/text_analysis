@@ -16,6 +16,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt   # setup
 .venv/bin/python app.py                        # serve on http://127.0.0.1:5001 (PORT env overrides)
 .venv/bin/python -m pytest                     # all tests
 .venv/bin/python -m pytest tests/test_adjectives.py -k predicative   # one test
+.venv/bin/python evaluate.py                   # link precision/recall on tests/gold/; --update-baseline after an accepted change
 ```
 
 No linter or formatter is configured. `.claude/launch.json` launches the Flask app the same way on port 5001.
@@ -27,8 +28,8 @@ No linter or formatter is configured. `.claude/launch.json` launches the Flask a
 Two layers with a strict dependency direction: `text_analysis/` is a framework-independent library; `app.py` is a thin
 Flask wrapper (decodes uploads as UTF-8 or Windows-1251, enforces size limits, returns compact non-ASCII JSON).
 
-**`text_analysis/analyzer.py`** — `RussianAnalyzer.analyze(text)` runs the Natasha pipeline (segmenter → morph tagger
-→ syntax parser → NER → lemmatize) and converts the result into plain dataclasses (`Token`, `Sentence`, `Span`,
+**`text_analysis/analyzer.py`** — `RussianAnalyzer.analyze(text)` runs the Natasha pipeline (`ParagraphSegmenter`, a
+razdel segmenter where a blank line always ends a sentence → morph tagger → syntax parser → NER → lemmatize) and converts the result into plain dataclasses (`Token`, `Sentence`, `Span`,
 `Stats`, `AnalysisResult`; `to_dict()` is what the API returns). Models cost ~200 MB and load once per process:
 always go through `get_analyzer()`, never construct `RussianAnalyzer` ad hoc. Tests share one module-scoped result
 for the same reason.
@@ -46,8 +47,10 @@ Post-processing that corrects the news-trained tagger lives here and is worth kn
 Token `id`s are Natasha's `"<sent>_<index>"` strings; `head_id`/`rel` give the dependency tree; every token and span
 carries character offsets into the *original* text, and the frontend relies on that for highlighting.
 
-**`text_analysis/adjectives.py`** — `collect_adjectives(tokens, spans, span_of)` builds `_Tree` (parent/children/
-prev-token indexes plus a name index) and resolves each adjective to a target noun with a relation kind, which is only
+**`text_analysis/adjectives.py`** — `collect_adjectives(tokens, spans, span_of, resolve_pronouns)` builds `_Tree`
+(parent/children/prev-token indexes plus a name index), lists every noun/name/pronoun `Mention`, resolves
+third-person and relative pronouns to an antecedent `Mention` (`_resolve_pronouns`: window of 2 sentences,
+gender/number agreement, scored by recency, subjecthood, kind), and resolves each adjective to a target noun with a relation kind, which is only
 ever `attributive` or `predicative`: amod (also reached through `conj` chains, and onto a substantivised adjective) is
 attributive; an adjective with its own subject (checked *before* following `conj`), a coordinated predicate borrowing
 the first conjunct's subject, and an xcomp resolved to its object/subject controller («считал книгу важной») are all
@@ -57,7 +60,12 @@ not attached. Name handling: `map_tokens_to_spans` is the single linear token→
 `_trim_name` drops adjectives NER swallowed at a span's edge; person-like spans (PER, or animate PROPNs whatever the
 NER type) are merged by `_canonical_names` only when a name has exactly one longer superset, and a span-less animate
 PROPN joins a name if exactly one known name contains its lemma. Entities are classified `person` / `object` /
-`pronoun` and everything is sorted with `sort_key` (alphabetical, Cyrillic-aware).
+`pronoun` and everything is sorted with `sort_key` (alphabetical, Cyrillic-aware). An adjective reached through a
+resolved pronoun carries `via="pronoun"` and the pronoun occurrence `pronoun=True`.
+
+**Quality gate**: `tests/gold/*.json` are annotated texts; `tests/test_gold.py` fails if `evaluate.py`'s total link
+F1 drops below `tests/gold/baseline.json`. When a rule change is a deliberate improvement, add or fix gold links,
+then run `evaluate.py --update-baseline` and commit the baseline with the change.
 
 **`templates/index.html`** — the whole frontend: vanilla JS that POSTs the form to `/api/analyze` and renders
 collapsible, lazily built panels (token table with search/POS filter and paged rendering for long texts, frequency

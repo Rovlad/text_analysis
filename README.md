@@ -11,8 +11,11 @@ Paste a text or upload a `.txt` file and get:
   («старый и мудрый профессор»), predicative («профессор был старым») and
   controlled («профессор казался усталым», «считал книгу важной») constructions.
   Persons are recognised by named-entity spans (PER) or the `Animacy=Anim`
-  feature; name variants («Иван Петров» / «Петров») are merged; pronoun
-  targets are listed separately until coreference resolution is added.
+  feature; name variants («Иван Петров» / «Петров») are merged; adjectives at
+  «он», «она», «они» and «который» are attributed to the noun the pronoun refers
+  to (rule-based, switchable), other pronouns are listed separately;
+* **download** the entity/adjective table, the token table (CSV, UTF-8 with BOM)
+  or the full JSON.
 
 ## Stack
 
@@ -34,12 +37,19 @@ Open <http://127.0.0.1:5001>. The first start loads the models (~0.5 s, ~200 MB 
 
 ```bash
 .venv/bin/python -m pytest
+.venv/bin/python evaluate.py          # precision/recall of adjective links on tests/gold/
 ```
+
+`tests/gold/*.json` hold short annotated texts (`links`: adjective lemma, entity
+key, sentence number; optional `entities` expectations). `tests/test_gold.py`
+fails when the total F1 drops below `tests/gold/baseline.json`; after an accepted
+change run `evaluate.py --update-baseline`.
 
 ## API
 
 `POST /api/analyze` accepts either `multipart/form-data` (`text` field or a `file`
-upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}` and returns:
+upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}`, plus an optional
+`resolve_pronouns` flag (`0`/`false` switches pronoun coreference off), and returns:
 
 ```json
 {
@@ -56,18 +66,20 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}` and returns:
                            "words": [{"word": "профессор", "count": 2}]}]},
   "entities": [{"key": "профессор", "label": "профессор", "kind": "person", "kind_label": "лицо",
                 "ner": null, "mentions": 2, "adjective_count": 2,
+                "pronoun_mentions": 1,
                 "adjectives": [{"lemma": "старый", "count": 1,
                                 "mentions": [{"lemma": "старый", "text": "Старый", "token_id": "1_1",
                                               "sent_id": 1, "relation": "attributive",
                                               "target_text": "профессор", "target_id": "1_2",
-                                              "start": 0, "stop": 6}]}],
-                "occurrences": [{"id": "1_2", "text": "профессор", "sent_id": 1, "start": 7, "stop": 16},
-                                {"id": "2_1", "text": "Профессор", "sent_id": 2, "start": 46, "stop": 55}]}]
+                                              "start": 0, "stop": 6, "via": null}]}],
+                "occurrences": [{"id": "1_2", "text": "профессор", "sent_id": 1, "start": 7, "stop": 16, "pronoun": false},
+                                {"id": "2_1", "text": "Он", "sent_id": 2, "start": 46, "stop": 48, "pronoun": true}]}]
 }
 ```
 
 Mentions and occurrences refer to sentences by `sent_id` and to the text by character
-offsets; the JSON is compact UTF-8. Labels for tags are served with the page
+offsets; a mention with `"via": "pronoun"` was attached through a pronoun, whose
+occurrence is listed with `"pronoun": true`. The JSON is compact UTF-8. Labels for tags are served with the page
 (`POS_LABELS` in `text_analysis/analyzer.py`).
 
 Tags follow [Universal Dependencies](https://universaldependencies.org/u/pos/), with
@@ -94,6 +106,18 @@ tests/
 * `setuptools<80` is pinned because pymorphy2 (Natasha's lemmatizer) still imports
   `pkg_resources`, which setuptools removed in 80.0.
 * Natasha's models are trained on news text; quality on poetry or heavy dialect drops.
+* A blank line always ends a sentence, so a heading without a period («Глава 2»)
+  or a stanza break is never merged into the sentence that follows. Single line
+  breaks are not boundaries (verse sentences span lines).
+* Pronoun coreference is rule-based: «он/она/оно/они» take the best earlier
+  mention within two sentences that agrees in gender and number, preferring the
+  same sentence, subjects, persons (objects for «оно») and a noun already referred
+  to in that sentence; «который» takes the noun its clause modifies. First- and
+  second-person pronouns, a pronoun with no earlier antecedent, and cataphora are
+  never resolved. With two same-gender persons in range the most recent subject
+  wins, which is the main known source of errors; the «Учитывать местоимения»
+  checkbox (API: `resolve_pronouns=0`) switches resolution off. Words such as
+  «сам», «такой», «весь» are never reported as adjectives.
 * Poetry and lyrics: a capital letter at the start of a verse line that does not
   begin a sentence («Спала зелёная вода, / Когда…») misleads the news-trained
   parser, so the analyser lowercases such letters before parsing. A word with a

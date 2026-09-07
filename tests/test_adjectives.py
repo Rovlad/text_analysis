@@ -28,11 +28,13 @@ def adjectives(entity):
 def test_attributive_coordinated_and_predicative(entities):
     prof = entities["профессор"]
     assert prof.kind == "person"
-    assert adjectives(prof) == {"старый": 1, "мудрый": 1, "усталый": 1, "довольный": 1}
-    relations = {m.lemma: m.relation for g in prof.adjectives for m in g.mentions}
-    assert relations == {"старый": "attributive", "мудрый": "attributive",
-                         "усталый": "predicative", "довольный": "predicative"}
-    assert prof.mentions == 2
+    assert adjectives(prof) == {"старый": 1, "мудрый": 1, "усталый": 1, "довольный": 1,
+                                "добрый": 1, "щедрый": 1}   # the last two through "Он"
+    relations = {m.lemma: (m.relation, m.via) for g in prof.adjectives for m in g.mentions}
+    assert relations == {"старый": ("attributive", None), "мудрый": ("attributive", None),
+                         "усталый": ("predicative", None), "довольный": ("predicative", None),
+                         "добрый": ("predicative", "pronoun"), "щедрый": ("predicative", "pronoun")}
+    assert prof.mentions == 4
 
 
 def test_named_entity_grouping(entities):
@@ -49,8 +51,12 @@ def test_xcomp_object_controller(entities):
 
 
 def test_pronouns_kept_separately(entities):
-    assert entities["он"].kind == "pronoun" and adjectives(entities["он"]) == {"добрый": 1, "щедрый": 1}
+    """Indefinite pronouns are never resolved; personal ones only when resolution is on."""
     assert entities["что-то"].kind == "pronoun" and adjectives(entities["что-то"]) == {"странный": 1}
+    assert "он" not in entities
+    raw = {e.key: e for e in get_analyzer().analyze(TEXT, resolve_pronouns=False).entities}
+    assert raw["он"].kind == "pronoun" and adjectives(raw["он"]) == {"добрый": 1, "щедрый": 1}
+    assert adjectives(raw["профессор"]) == {"старый": 1, "мудрый": 1, "усталый": 1, "довольный": 1}
 
 
 def test_objects(entities):
@@ -69,7 +75,11 @@ def test_mention_points_into_its_sentence(entities, result):
 
 def test_occurrences_include_mentions_without_adjectives(entities):
     prof = entities["профессор"]
-    assert prof.mentions == len(prof.occurrences) == 2
+    # two nouns plus "Он" (sentence 3) and "он" (sentence 4, no adjective) resolved to the professor
+    assert prof.mentions == len(prof.occurrences) == 4
+    assert [(o.text, o.pronoun) for o in prof.occurrences] == [
+        ("профессор", False), ("Профессор", False), ("Он", True), ("он", True)]
+    assert prof.pronoun_mentions == 2
     ids = {o.id for o in prof.occurrences}
     assert {m.target_id for g in prof.adjectives for m in g.mentions} <= ids
     # 'Иван Петров' (no adjective) and 'Петров' (строгий) are two occurrences of one person
@@ -307,3 +317,89 @@ def test_map_tokens_to_spans():
     result = get_analyzer().analyze(TEXT)
     naive = {t.id: s for s in result.spans for t in result.tokens if t.start >= s.start and t.stop <= s.stop}
     assert map_tokens_to_spans(result.tokens, result.spans) == naive
+
+
+def test_heading_does_not_swallow_the_next_sentence():
+    text = "Глава 2\n\nВера сидела у окна грустная, а Иван был весёлый."
+    entities = {e.key: e for e in get_analyzer().analyze(text).entities}
+    assert adjectives(entities["вера"]) == {"грустный": 1}
+    assert adjectives(entities["иван"]) in ({"весёлый": 1}, {"веселый": 1})
+
+
+# --- pronoun coreference
+
+def entities_of(text, **kw):
+    return {e.key: e for e in get_analyzer().analyze(text, **kw).entities}
+
+
+def test_pronoun_resolves_to_previous_subject():
+    text = "Старый профессор шёл по улице. Он был усталым."
+    entities = entities_of(text)
+    prof = entities["профессор"]
+    assert adjectives(prof) == {"старый": 1, "усталый": 1}
+    tired = next(m for g in prof.adjectives for m in g.mentions if g.lemma == "усталый")
+    assert tired.via == "pronoun" and tired.target_text == "Он"
+    assert prof.mentions == 2 and prof.pronoun_mentions == 1
+    assert prof.occurrences[1].pronoun and prof.occurrences[1].text == "Он"
+    assert tired.target_id == prof.occurrences[1].id
+    assert "он" not in entities
+    # switched off: today's behaviour
+    entities = entities_of(text, resolve_pronouns=False)
+    assert adjectives(entities["профессор"]) == {"старый": 1}
+    assert entities["он"].kind == "pronoun" and adjectives(entities["он"]) == {"усталый": 1}
+
+
+def test_pronouns_by_gender():
+    entities = entities_of("Маша и Петя гуляли. Она была весёлая, а он грустный.")
+    assert adjectives(entities["маша"]) in ({"весёлый": 1}, {"веселый": 1})
+    assert adjectives(entities["петя"]) == {"грустный": 1}
+    assert not [k for k, e in entities.items() if e.kind == "pronoun"]
+
+
+def test_pronoun_falls_back_to_object():
+    entities = entities_of("Книга лежала на столе. Она была толстая.")
+    assert adjectives(entities["книга"]) == {"толстый": 1}
+
+
+def test_pronoun_without_antecedent_stays_a_pronoun():
+    entities = entities_of("Она была грустная. Потом пришёл Иван.")
+    assert entities["она"].kind == "pronoun" and adjectives(entities["она"]) == {"грустный": 1}
+    entities = entities_of("— Ты добрый, — сказала она.")
+    assert entities["ты"].kind == "pronoun"
+
+
+def test_relative_pronoun():
+    entities = entities_of("Книга, которая была толстой, лежала рядом.")
+    assert adjectives(entities["книга"]) == {"толстый": 1}
+
+
+def test_pronoun_window():
+    text = ("Профессор вошёл. Дверь скрипнула. Окно было открыто. Лампа горела. "
+            "Он был усталым.")
+    entities = entities_of(text)
+    assert entities["он"].kind == "pronoun" and adjectives(entities["он"]) == {"усталый": 1}
+    assert "профессор" not in entities
+    # the same antecedent two sentences back is still in range
+    entities = entities_of("Профессор вошёл. Дверь скрипнула. Он был усталым.")
+    assert adjectives(entities["профессор"]) == {"усталый": 1}
+
+
+def test_non_descriptive_words_are_skipped():
+    from text_analysis.adjectives import NON_DESCRIPTIVE
+    entities = entities_of("Сам профессор пришёл. Такой человек редок.")
+    assert "профессор" not in entities                     # "сам" is not a description
+    assert adjectives(entities["человек"]) == {"редкий": 1}   # "такой" dropped, "редок" kept
+    assert not any(g.lemma in NON_DESCRIPTIVE for e in entities.values() for g in e.adjectives)
+
+
+def test_ner_span_across_a_heading_is_clipped():
+    """NER may return one span for «2 ⏎⏎ Старый профессор»; the heading and the adjective
+    must not end up in the entity name."""
+    text = "Глава 2\n\nСтарый профессор шёл по улице. Он был усталым."
+    result = get_analyzer().analyze(text)
+    assert all("\n" not in s.text and s.text == text[s.start:s.stop] for s in result.spans)
+    entities = {e.key: e for e in result.entities}
+    prof = entities["профессор"]
+    assert "\n" not in prof.label and prof.label.lower() == "профессор"
+    assert adjectives(prof) == {"старый": 1, "усталый": 1}
+    assert [(o.text, o.pronoun) for o in prof.occurrences] == [("профессор", False), ("Он", True)]

@@ -27,6 +27,13 @@
     <section id="results" hidden>
       <h2>Статистика</h2>
       <div class="summary" id="summary"></div>
+      <div class="filters" id="export">
+        <span class="muted">Скачать:</span>
+        <button type="button" data-export="entities" title="Одна строка на каждое упоминание прилагательного. Excel: Данные → Из текста, разделитель — запятая">entities.csv</button>
+        <button type="button" data-export="entities-summary" title="Одна строка на сущность со всеми её прилагательными">entities-summary.csv</button>
+        <button type="button" data-export="tokens" title="Все слова с леммой, частью речи, признаками и синтаксической связью">tokens.csv</button>
+        <button type="button" data-export="json" title="Полный ответ /api/analyze">analysis.json</button>
+      </div>
       <details class="panel" data-panel="pos">
         <summary><h2>Части речи</h2></summary>
         <div class="panel-body">
@@ -58,6 +65,9 @@
           <button type="button" data-kind="pronoun">Местоимения</button>
           <input type="search" id="entity-search" placeholder="Поиск по слову или прилагательному…" autocomplete="off">
           <span class="muted" id="entity-count"></span>
+          <label class="muted toggle" title="Прилагательные при «он», «она», «они», «который» относить к тому, о ком идёт речь">
+            <input type="checkbox" id="resolve-pronouns" checked> Учитывать местоимения
+          </label>
         </div>
         <div id="entities"></div>
         </div>
@@ -117,6 +127,39 @@
 
     let currentKind = 'all';
     let sentences = {};       // sentence id -> {text, start, stop}
+    let lastResult = null;    // the full /api/analyze response, for export
+
+    // --- Export: CSV (UTF-8 with BOM so Excel detects the encoding, RFC 4180 quoting) and JSON.
+    function csv(header, rows) {
+      const cell = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      return '\uFEFF' + [header, ...rows].map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
+    }
+    function download(name, text, type) {
+      const url = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
+      const a = el('a', { href: url, download: name });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    const feats = t => Object.entries(t.feats || {}).map(([k, v]) => k + '=' + v).join('|');
+    const exporters = {
+      entities: d => download('entities.csv', csv(
+        ['Сущность', 'Тип', 'NER', 'Прилагательное', 'Форма', 'Связь', 'Через местоимение', 'Предложение', 'Цель', 'Начало', 'Конец'],
+        d.entities.flatMap(e => e.adjectives.flatMap(g => g.mentions.map(m =>
+          [e.label, e.kind_label, e.ner, g.lemma, m.text, m.relation === 'attributive' ? 'определение' : 'сказуемое',
+           m.via ? 'да' : '', m.sent_id, m.target_text, m.start, m.stop])))), 'text/csv'),
+      'entities-summary': d => download('entities-summary.csv', csv(
+        ['Сущность', 'Тип', 'NER', 'Упоминаний', 'Из них местоимений', 'Прилагательных', 'Прилагательные'],
+        d.entities.map(e => [e.label, e.kind_label, e.ner, e.mentions, e.pronoun_mentions, e.adjective_count,
+          e.adjectives.map(g => g.lemma + (g.count > 1 ? ' ×' + g.count : '')).join('; ')])), 'text/csv'),
+      tokens: d => download('tokens.csv', csv(
+        ['id', 'Предложение', 'Слово', 'Лемма', 'Часть речи', 'Тег UD', 'Признаки', 'Вершина', 'Связь', 'NER'],
+        d.tokens.map(t => [t.id, t.sent_id, t.text, t.lemma, t.pos, t.ud_pos, feats(t), t.head_id, t.rel, t.ner])), 'text/csv'),
+      json: d => download('analysis.json', JSON.stringify(d), 'application/json'),
+    };
+    document.getElementById('export').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-export]');
+      if (btn && lastResult) exporters[btn.dataset.export](lastResult);
+    });
     const posLabel = (pos) => POS_LABELS[pos] || pos;
     const searchInput = document.getElementById('entity-search');
     document.getElementById('kind-filters').addEventListener('click', (e) => {
@@ -148,12 +191,21 @@
       document.getElementById('file-name').textContent = fileInput.files[0]?.name || 'Загрузить .txt';
     });
 
+    const pronounToggle = document.getElementById('resolve-pronouns');
+    try { pronounToggle.checked = localStorage.getItem('resolve-pronouns') !== '0'; } catch (_) {}
+    pronounToggle.addEventListener('change', () => {
+      try { localStorage.setItem('resolve-pronouns', pronounToggle.checked ? '1' : '0'); } catch (_) {}
+      if (!results.hidden) form.requestSubmit();
+    });
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       statusEl.textContent = 'Анализ…';
       document.getElementById('submit').disabled = true;
       try {
-        const resp = await fetch('/api/analyze', { method: 'POST', body: new FormData(form) });
+        const body = new FormData(form);
+        body.set('resolve_pronouns', pronounToggle.checked ? '1' : '0');
+        const resp = await fetch('/api/analyze', { method: 'POST', body });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || resp.statusText);
         render(data);
@@ -175,6 +227,7 @@
     }
 
     function render(data) {
+      lastResult = data;
       const s = data.stats;
       sentences = Object.fromEntries(data.sentences.map(se => [se.id, se]));
       document.getElementById('summary').replaceChildren(
@@ -317,7 +370,9 @@
         const summary = el('summary', {},
           el('span', { class: 'entity-name' }, ent.label),
           el('span', { class: 'kind kind-' + ent.kind }, ent.kind_label + (ent.ner ? ' · ' + ent.ner : '')),
-          el('span', { class: 'muted' }, `в тексте: ${ent.mentions} · прилагательных: ${ent.adjective_count}`),
+          el('span', { class: 'muted' }, `в тексте: ${ent.mentions}`
+            + (ent.pronoun_mentions ? ` (из них местоимений: ${ent.pronoun_mentions})` : '')
+            + ` · прилагательных: ${ent.adjective_count}`),
           el('span', { class: 'chips' }, ...chips));
         // One row per occurrence of the entity; adjectives attached to that occurrence are listed with it.
         const byTarget = new Map();
@@ -328,8 +383,12 @@
         const rows = ent.occurrences.map(occ => {
           const adjs = byTarget.get(occ.id) || [];
           const label = adjs.length
-            ? el('span', { class: 'chips' }, ...adjs.map(m => el('span', { class: 'chip', title: m.relation === 'attributive' ? 'определение' : 'сказуемое' }, m.lemma)))
+            ? el('span', { class: 'chips' }, ...adjs.map(m => el('span', {
+                class: 'chip' + (m.via ? ' chip-via' : ''),
+                title: (m.relation === 'attributive' ? 'определение' : 'сказуемое') + (m.via ? ' · через местоимение' : ''),
+              }, m.lemma)))
             : el('span', { class: 'muted' }, 'без прилагательных');
+          if (occ.pronoun) label.prepend(el('span', { class: 'muted via' }, `${occ.text} → ${ent.label}`));
           const sent = sentences[occ.sent_id] || { text: '', start: 0 };
           return el('li', {}, label,
             highlight(sent.text, [[occ.start - sent.start, occ.stop - sent.start, 'noun'],

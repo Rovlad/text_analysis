@@ -95,3 +95,21 @@ def test_participles_and_gerunds_get_their_own_tags():
     assert counts["PRT"] == 4 and counts["CONV"] == 1 and counts["VERB"] == 3 and counts["AUX"] == 1
     labels = {p["pos"]: p["label"] for p in result.stats.pos_counts}
     assert labels["PRT"] == "причастие" and labels["CONV"] == "деепричастие"
+
+
+def test_blank_line_ends_a_sentence():
+    """A heading without a period must not be merged into the next sentence."""
+    text = "Глава 2\n\nВера сидела у окна.\n\nОн ушёл."
+    result = get_analyzer().analyze(text)
+    assert [(s.id, s.start, s.stop) for s in result.sentences] == [(1, 0, 7), (2, 9, 28), (3, 30, 38)]
+    assert all(s.text == text[s.start:s.stop] for s in result.sentences)
+    assert [t.id for t in result.tokens if t.id.endswith("_1")] == ["1_1", "2_1", "3_1"]
+    # CRLF, leading and trailing blank lines: no empty sentences
+    result = get_analyzer().analyze("\r\n\r\nГлава 2\r\n\r\nВера сидела.\n\n")
+    assert [s.text for s in result.sentences] == ["Глава 2", "Вера сидела."]
+
+
+def test_single_line_breaks_do_not_split_sentences():
+    from tests.test_adjectives import VERSE
+    result = get_analyzer().analyze(VERSE)
+    assert [(s.start, s.stop) for s in result.sentences] == [(0, 88), (89, 166), (167, 194)]
