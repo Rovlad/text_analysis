@@ -96,9 +96,12 @@ tests/
 * Natasha's models are trained on news text; quality on poetry or heavy dialect drops.
 * Poetry and lyrics: a capital letter at the start of a verse line that does not
   begin a sentence («Спала зелёная вода, / Когда…») misleads the news-trained
-  parser, so the analyser lowercases such letters before parsing (proper names
-  are kept). Reported tokens and offsets always refer to the original text;
-  pass `normalize_verse=False` to `analyze()` to disable this.
+  parser, so the analyser lowercases such letters before parsing. A word with a
+  plausible name reading in the dictionary keeps its capital, including names
+  that are also common nouns («Вера», «Роман», «Волков»); all-caps words are left
+  alone, and a blank line counts as a sentence boundary, so prose after a heading
+  («Глава 1») is untouched. Reported tokens and offsets always refer to the
+  original text; pass `normalize_verse=False` to `analyze()` to disable this.
 * Predicative links («профессор был старым») are inferred rather than given by the
   parser, so they require number and gender agreement between adjective and noun;
   this keeps adverbs that the tagger marks as short adjectives («ходили важно»)
@@ -108,9 +111,20 @@ tests/
   linked to that noun even if the parser attached it elsewhere; an adjective the
   parser took for a noun argument of the verb is linked to the one noun under
   the same verb that agrees with it in gender, number and case («Последний
-  отдали сигнал»); and a word tagged NOUN/ADJ/VERB that the dictionary knows
+  отдали сигнал»); a word tagged NOUN/ADJ/VERB that the dictionary knows
   only under a different one of those tags («кильватерной», «синее», «нож») is
-  retagged.
+  retagged; and a capitalised word next to a name that the tagger took for part
+  of it («Усталый Петров») becomes an adjective when the dictionary knows it only
+  as one.
+* Name merging: a name whose words are all contained in exactly one longer name
+  («Петров» → «Иван Петров») is grouped with it, whatever entity type the tagger
+  gave that particular mention; adjectives the tagger swallowed into a name
+  («Старый Петров») are trimmed off it; a proper noun that NER missed is grouped
+  by its lemma when only one known name contains it. A bare name that fits
+  several people («Иван» with «Иван Петров» and «Иван Сидоров») stays a separate
+  entity rather than being guessed.
+* A substantivised adjective used as a noun («старый больной») can be the target
+  of an adjective; numbers the tagger labels as adjectives («Глава 1») are ignored.
 * Entity cards and their adjectives are listed alphabetically.
 * Participles used as adjectives («потрёпанную книгу») are reported in their
   masculine nominative form («потрёпанный») rather than the verb infinitive.

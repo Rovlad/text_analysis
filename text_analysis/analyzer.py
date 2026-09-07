@@ -24,7 +24,7 @@ from natasha import (
     Segmenter,
 )
 
-from .adjectives import EntityAdjectives, collect_adjectives, sort_key
+from .adjectives import EntityAdjectives, collect_adjectives, map_tokens_to_spans, sort_key
 
 # Universal Dependencies POS tags emitted by slovnet, plus two derived tags for the
 # traditional Russian classes that UD folds into VERB/ADJ: PRT (причастие) and
@@ -57,9 +57,13 @@ NON_WORD_POS = {"PUNCT", "SYM"}
 TOP_WORDS_LIMIT = 10
 
 SENTENCE_END = ".!?…"
-_LINE_START = re.compile(r'^(\s*[«"(\[]*)([А-ЯЁ])([а-яё]*)')
+# a line-initial capital followed by lowercase letters, or a one-letter word ("И")
+_LINE_START = re.compile(r'^(\s*[«"(\[]*)([А-ЯЁ])([а-яё]+|(?![А-ЯЁа-яё]))')
 # pymorphy grammemes marking proper nouns: first name, surname, patronymic, place, organisation
 _PROPER_GRAMMEMES = ("Name", "Surn", "Patr", "Geox", "Orgn")
+# a proper-noun reading this likely (pymorphy score) makes a word a name for verse
+# normalisation: keeps "Вера" (0.30) and "Роман" (0.07), drops "Поле" (0.01)
+_PROPER_MIN_SCORE = 0.05
 # OpenCorpora parts of speech mapped to the UD tags used for dictionary-based tag
 # correction; only these three UD tags are ever corrected.
 _UD_FOR_OC = {
@@ -68,7 +72,7 @@ _UD_FOR_OC = {
     "VERB": {"VERB"}, "INFN": {"VERB"}, "GRND": {"VERB"},
     "PRTF": {"ADJ", "VERB"}, "PRTS": {"ADJ", "VERB"},   # participles go either way
 }
-_CORRECTABLE = {"NOUN", "ADJ", "VERB"}
+_CORRECTABLE = {"NOUN", "ADJ", "VERB", "PROPN"}
 
 
 @dataclass
@@ -184,8 +188,9 @@ class RussianAnalyzer:
         doc.parse_syntax(self.syntax_parser)
         doc.tag_ner(self.ner_tagger)
         derived_pos: dict[str, str] = {}   # token id -> PRT / CONV where applicable
+        whole_spans = {(s.start, s.stop) for s in doc.spans}
         for token in doc.tokens:
-            self._fix_pos_from_dictionary(token)
+            self._fix_pos_from_dictionary(token, is_name=(token.start, token.stop) in whole_spans)
             token.lemmatize(self.morph_vocab)
             derived = self._derived_pos(token)
             if derived:
@@ -204,12 +209,6 @@ class RussianAnalyzer:
             for s in doc.spans
         ]
 
-        def ner_of(start: int, stop: int) -> str | None:
-            for s in spans:
-                if start >= s.start and stop <= s.stop:
-                    return s.type
-            return None
-
         tokens = [
             Token(
                 id=t.id,
@@ -223,17 +222,21 @@ class RussianAnalyzer:
                 feats=dict(t.feats or {}),
                 head_id=t.head_id,
                 rel=t.rel,
-                ner=ner_of(t.start, t.stop),
             )
             for t in doc.tokens
         ]
+        span_of = map_tokens_to_spans(tokens, spans)
+        for t in tokens:
+            span = span_of.get(t.id)
+            if span is not None:
+                t.ner = span.type
         return AnalysisResult(
             text=text,
             sentences=sentences,
             tokens=tokens,
             spans=spans,
             stats=self._stats(tokens, len(sentences)),
-            entities=collect_adjectives(tokens, spans),
+            entities=collect_adjectives(tokens, spans, span_of),
         )
 
     def _normalize_verse_case(self, text: str) -> str:
@@ -244,6 +247,7 @@ class RussianAnalyzer:
         prev_ended_sentence = True
         for i, line in enumerate(lines):
             if not line.strip():
+                prev_ended_sentence = True   # a blank line ends a stanza, paragraph or heading
                 continue
             m = _LINE_START.match(line)
             if m and not prev_ended_sentence and not self._is_proper_noun(m.group(2) + m.group(3)):
@@ -254,25 +258,40 @@ class RussianAnalyzer:
         return "\n".join(lines)
 
     def _is_proper_noun(self, word: str) -> bool:
+        """A word with a plausible proper-noun reading. Names that are also common
+        words ("Вера", "Роман", "Волков") count; a marginal name reading of an
+        ordinary word ("Поле", "Свет") does not."""
         if not self.morph_vocab.word_is_known(word.lower()):
             return True  # unknown to the dictionary: most likely a name, keep the capital
-        tag = str(self.morph_vocab.parse(word)[0].tag)
-        return any(g in tag for g in _PROPER_GRAMMEMES)
+        return any(
+            form.score >= _PROPER_MIN_SCORE and any(g in str(form.tag) for g in _PROPER_GRAMMEMES)
+            for form in self.morph_vocab.parse(word)
+        )
 
-    def _fix_pos_from_dictionary(self, token) -> None:
+    def _fix_pos_from_dictionary(self, token, is_name: bool = False) -> None:
         """The news-trained tagger sometimes mislabels a rare or ambiguous word
         ("кильватерной" -> VERB, "синее" -> NOUN, "нож" -> ADJ). When the
         dictionary knows the word and every reading agrees on a different part
         of speech among NOUN/ADJ/VERB, trust the dictionary. Words with mixed
-        readings ("стекло", "печь") are left to the tagger."""
+        readings ("стекло", "печь") are left to the tagger.
+
+        A capitalised adjective next to a name ("Усталый Петров") is often
+        tagged PROPN; it becomes ADJ when the dictionary knows it only as an
+        adjective and it is not a whole named-entity span (``is_name``)."""
         if token.pos not in _CORRECTABLE or not self.morph_vocab.word_is_known(token.text.lower()):
             return
+        forms = self.morph_vocab.parse(token.text)
         allowed: set[str] = set()
-        for form in self.morph_vocab.parse(token.text):
+        for form in forms:
             tags = _UD_FOR_OC.get(form.tag.POS)
             if tags is None:
                 return  # a reading outside NOUN/ADJ/VERB: not our call
             allowed |= tags
+        if token.pos == "PROPN":
+            if (allowed == {"ADJ"} and not is_name
+                    and not any(g in str(f.tag) for f in forms for g in _PROPER_GRAMMEMES)):
+                token.pos = "ADJ"
+            return
         if token.pos in allowed or len(allowed) != 1:
             return
         (token.pos,) = allowed

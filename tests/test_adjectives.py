@@ -171,10 +171,17 @@ def test_dictionary_pos_correction():
         ("нож", "ADJ", "NOUN"), ("Нашли", "NOUN", "VERB"), ("кильватерной", "VERB", "ADJ"),
         ("синее", "NOUN", "ADJ"), ("стекло", "NOUN", "NOUN"), ("печь", "VERB", "VERB"),
         ("старый", "ADJ", "ADJ"), ("потрёпанную", "ADJ", "ADJ"), ("лежавшая", "VERB", "VERB"),
+        # a capitalised adjective taken for part of a name; real names are left alone
+        ("Усталый", "PROPN", "ADJ"), ("Петров", "PROPN", "PROPN"), ("Иван", "PROPN", "PROPN"),
+        ("Толстой", "PROPN", "PROPN"), ("Москва", "PROPN", "PROPN"),
     ]:
         token = SimpleNamespace(text=word, pos=tagged)
         analyzer._fix_pos_from_dictionary(token)
         assert token.pos == expected, word
+    # a whole named-entity span is never retagged, whatever the dictionary says
+    token = SimpleNamespace(text="Усталый", pos="PROPN")
+    analyzer._fix_pos_from_dictionary(token, is_name=True)
+    assert token.pos == "PROPN"
 
 
 def test_mention_offsets_point_at_the_word_itself():
@@ -202,3 +209,101 @@ def test_single_letter_targets_are_ignored():
               feats=feats, head_id="1_1", rel="amod"),
     ]
     assert collect_adjectives(tokens, []) == []
+
+
+def test_coordinated_predicate_with_own_subject():
+    """The second predicate has its own subject; it must not borrow the first one's."""
+    text = "Петров был усталый, а Мария была весёлая."
+    entities = {e.key: e for e in get_analyzer().analyze(text).entities}
+    assert adjectives(entities["петров"]) == {"усталый": 1}
+    assert adjectives(entities["мария"]) in ({"весёлый": 1}, {"веселый": 1})
+
+
+def test_names_that_are_common_nouns_keep_their_capital():
+    """'Вера' at the start of a verse line is a name, not the noun 'вера'."""
+    analyzer = get_analyzer()
+    text = "Спала вода,\nВера сидела у окна грустная."
+    assert analyzer._normalize_verse_case(text) == text
+    entities = {e.key: e for e in analyzer.analyze(text).entities}
+    vera = entities["вера"]
+    assert vera.kind == "person" and vera.ner == "PER" and vera.label == "Вера"
+    assert adjectives(vera) == {"грустный": 1}
+    # an ordinary word with a marginal name reading is still lowercased
+    assert analyzer._normalize_verse_case("Спала вода,\nПоле лежало тихое.").endswith("поле лежало тихое.")
+    for word in ("Вера", "Любовь", "Роман", "Надежда", "Волков", "Толстой"):
+        assert analyzer._is_proper_noun(word), word
+    for word in ("Спала", "Поле", "Свет", "Слава", "Река"):
+        assert not analyzer._is_proper_noun(word), word
+
+
+def test_verse_normalization_boundaries():
+    analyzer = get_analyzer()
+    # all-caps words are left alone
+    text = "Спала вода,\nСОЛНЦЕ встало."
+    assert analyzer._normalize_verse_case(text) == text
+    # a blank line ends a heading or stanza, so the next capital is sentence-initial
+    text = "Глава 1\n\nСтояла осень."
+    assert analyzer._normalize_verse_case(text) == text
+    # a one-letter word still counts
+    assert analyzer._normalize_verse_case("Спала вода,\nИ пела.") == "Спала вода,\nи пела."
+
+
+def test_name_mentions_merge_despite_ner_slips():
+    """NER tags 'Старый Петров' as one LOC span and misses nothing else; the tagger
+    calls 'Усталый' a PROPN. All five mentions still form one person."""
+    text = ("Старый Петров вошёл. Петров сел. Усталый Петров молчал. "
+            "Потом Петров ушёл, а Иван Петров вернулся.")
+    result = get_analyzer().analyze(text)
+    persons = [e for e in result.entities if e.kind == "person"]
+    assert [e.label for e in persons] == ["Иван Петров"]
+    person = persons[0]
+    assert person.ner == "PER" and person.mentions == 5
+    assert adjectives(person) == {"старый": 1, "усталый": 1}
+    assert [o.text for o in person.occurrences] == ["Петров"] * 4 + ["Иван Петров"]
+    assert text[person.occurrences[0].start:person.occurrences[0].stop] == "Петров"
+
+
+def test_ambiguous_first_name_stays_separate():
+    text = "Иван Петров был высокий. Иван Сидоров был низкий. Иван улыбнулся, довольный."
+    entities = {e.key: e for e in get_analyzer().analyze(text).entities}
+    assert adjectives(entities["иван петров"]) == {"высокий": 1}
+    assert adjectives(entities["иван сидоров"]) == {"низкий": 1}
+    assert adjectives(entities["иван"]) == {"довольный": 1}
+    assert entities["иван"].kind == "person"
+
+
+def test_numbers_are_not_adjectives():
+    from text_analysis.adjectives import collect_adjectives
+    from text_analysis.analyzer import Token
+    feats = {"Gender": "Fem", "Number": "Sing", "Case": "Nom"}
+    tokens = [
+        Token(id="1_1", sent_id=1, text="1", start=0, stop=1, pos="ADJ", lemma="1",
+              feats=feats, head_id="1_2", rel="amod"),
+        Token(id="1_2", sent_id=1, text="Вера", start=2, stop=6, pos="NOUN", lemma="вера", feats=feats),
+    ]
+    assert collect_adjectives(tokens, []) == []
+
+
+def test_substantivised_adjective_as_target():
+    text = "Старый больной попросил воды."
+    entities = {e.key: e for e in get_analyzer().analyze(text).entities}
+    assert adjectives(entities["больной"]) == {"старый": 1}
+    assert entities["больной"].mentions == 1
+    assert "вода" not in entities
+
+
+def test_map_tokens_to_spans():
+    from text_analysis.adjectives import map_tokens_to_spans
+    from text_analysis.analyzer import Span, Token
+
+    def tok(i, start, stop):
+        return Token(id=f"1_{i}", sent_id=1, text="x", start=start, stop=stop, pos="NOUN", lemma="x")
+
+    tokens = [tok(1, 0, 4), tok(2, 5, 11), tok(3, 11, 12), tok(4, 13, 19), tok(5, 20, 23)]
+    spans = [Span(start=13, stop=19, type="LOC", text="x", normal="x"),
+             Span(start=0, stop=11, type="PER", text="x", normal="x")]   # unsorted on purpose
+    mapping = map_tokens_to_spans(tokens, spans)
+    assert {k: v.type for k, v in mapping.items()} == {"1_1": "PER", "1_2": "PER", "1_4": "LOC"}
+    result = get_analyzer().analyze(TEXT)
+    naive = {t.id: s for s in result.spans for t in result.tokens if t.start >= s.start and t.stop <= s.stop}
+    assert map_tokens_to_spans(result.tokens, result.spans) == naive
