@@ -72,9 +72,13 @@ def test_occurrences_include_mentions_without_adjectives(entities):
     assert targets == {person.occurrences[1].id}
 
 
-def test_sorted_by_adjective_count(entities):
-    counts = [e.adjective_count for e in entities.values()]
-    assert counts == sorted(counts, reverse=True)
+def test_sorted_alphabetically(entities):
+    from text_analysis.adjectives import sort_key
+    labels = [e.label for e in entities.values()]
+    assert labels == sorted(labels, key=sort_key)
+    for e in entities.values():
+        lemmas = [g.lemma for g in e.adjectives]
+        assert lemmas == sorted(lemmas, key=sort_key)
 
 
 VERSE = (
@@ -136,3 +140,31 @@ def test_dictionary_corrects_tagger():
     assert by_text["Стекло"].pos == "NOUN"  # a genuine noun reading exists, so it is left alone
     entities = {e.key: e for e in result.entities}
     assert adjectives(entities["небо"]) == {"синий": 1}
+
+
+def test_displaced_adjective():
+    """Verse inversion: the adjective is separated from its noun by the verb."""
+    for text in ["Последний отдали сигнал.", "Последний отдали сигнал, и корабль ушёл."]:
+        entities = {e.key: e for e in get_analyzer().analyze(text).entities}
+        assert adjectives(entities["сигнал"]) == {"последний": 1}, text
+    # the parser hangs "низком" off the adjective "Последний"; the postposed-noun fallback recovers it
+    text = "Вошли военные суда.\nНа семафоре низком\nПоследний отдали сигнал."
+    entities = {e.key: e for e in get_analyzer().analyze(text).entities}
+    assert adjectives(entities["семафор"]) == {"низкий": 1}
+    assert adjectives(entities["сигнал"]) == {"последний": 1}
+    # a substantivised adjective used as subject is not linked to an object in another case
+    entities = {e.key: e for e in get_analyzer().analyze("Больной поднял бокал.").entities}
+    assert "бокал" not in entities
+
+
+def test_dictionary_pos_correction():
+    from types import SimpleNamespace
+    analyzer = get_analyzer()
+    for word, tagged, expected in [
+        ("нож", "ADJ", "NOUN"), ("Нашли", "NOUN", "VERB"), ("кильватерной", "VERB", "ADJ"),
+        ("синее", "NOUN", "ADJ"), ("стекло", "NOUN", "NOUN"), ("печь", "VERB", "VERB"),
+        ("старый", "ADJ", "ADJ"), ("потрёпанную", "ADJ", "ADJ"), ("лежавшая", "VERB", "VERB"),
+    ]:
+        token = SimpleNamespace(text=word, pos=tagged)
+        analyzer._fix_pos_from_dictionary(token)
+        assert token.pos == expected, word

@@ -92,10 +92,14 @@ tests/
   parser, so they require number and gender agreement between adjective and noun;
   this keeps adverbs that the tagger marks as short adjectives («ходили важно»)
   from being attached to the subject.
-* Two further corrections for parser and tagger slips on verse: a full-form
+* Further corrections for parser and tagger slips on verse: a full-form
   adjective standing right after a noun and agreeing with it («бухте сонной») is
-  linked to that noun even if the parser attached it elsewhere, and a word the
-  tagger calls a verb or noun but the dictionary knows only as an adjective
-  («кильватерной», «синее») is retagged as ADJ.
+  linked to that noun even if the parser attached it elsewhere; an adjective the
+  parser took for a noun argument of the verb is linked to the one noun under
+  the same verb that agrees with it in gender, number and case («Последний
+  отдали сигнал»); and a word tagged NOUN/ADJ/VERB that the dictionary knows
+  only under a different one of those tags («кильватерной», «синее», «нож») is
+  retagged.
+* Entity cards and their adjectives are listed alphabetically.
 * Participles used as adjectives («потрёпанную книгу») are reported in their
   masculine nominative form («потрёпанный») rather than the verb infinitive.

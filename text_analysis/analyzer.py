@@ -54,9 +54,15 @@ SENTENCE_END = ".!?…"
 _LINE_START = re.compile(r'^(\s*[«"(\[]*)([А-ЯЁ])([а-яё]*)')
 # pymorphy grammemes marking proper nouns: first name, surname, patronymic, place, organisation
 _PROPER_GRAMMEMES = ("Name", "Surn", "Patr", "Geox", "Orgn")
-# OpenCorpora parts of speech compatible with a UD tag, for dictionary-based tag correction
-_OC_POS_FOR_UD = {"VERB": {"VERB", "INFN", "PRTF", "PRTS", "GRND"}, "NOUN": {"NOUN"}}
-_OC_ADJ = {"ADJF", "ADJS"}
+# OpenCorpora parts of speech mapped to the UD tags used for dictionary-based tag
+# correction; only these three UD tags are ever corrected.
+_UD_FOR_OC = {
+    "NOUN": {"NOUN"},
+    "ADJF": {"ADJ"}, "ADJS": {"ADJ"}, "COMP": {"ADJ"},
+    "VERB": {"VERB"}, "INFN": {"VERB"}, "GRND": {"VERB"},
+    "PRTF": {"ADJ", "VERB"}, "PRTS": {"ADJ", "VERB"},   # participles go either way
+}
+_CORRECTABLE = {"NOUN", "ADJ", "VERB"}
 
 
 @dataclass
@@ -146,7 +152,7 @@ class RussianAnalyzer:
         doc.parse_syntax(self.syntax_parser)
         doc.tag_ner(self.ner_tagger)
         for token in doc.tokens:
-            self._fix_adjective_pos(token)
+            self._fix_pos_from_dictionary(token)
             token.lemmatize(self.morph_vocab)
             if token.pos == "ADJ":
                 token.lemma = self._adjective_lemma(token.text, token.lemma)
@@ -217,18 +223,23 @@ class RussianAnalyzer:
         tag = str(self.morph_vocab.parse(word)[0].tag)
         return any(g in tag for g in _PROPER_GRAMMEMES)
 
-    def _fix_adjective_pos(self, token) -> None:
-        """The news-trained tagger sometimes labels a rare or ambiguous word as a
-        verb or noun ("кильватерной" -> VERB, "синее" -> NOUN). When the
-        dictionary knows the word and offers no reading compatible with that
-        tag but does offer an adjective reading, retag it as ADJ."""
-        compatible = _OC_POS_FOR_UD.get(token.pos)
-        if compatible is None or not self.morph_vocab.word_is_known(token.text.lower()):
+    def _fix_pos_from_dictionary(self, token) -> None:
+        """The news-trained tagger sometimes mislabels a rare or ambiguous word
+        ("кильватерной" -> VERB, "синее" -> NOUN, "нож" -> ADJ). When the
+        dictionary knows the word and every reading agrees on a different part
+        of speech among NOUN/ADJ/VERB, trust the dictionary. Words with mixed
+        readings ("стекло", "печь") are left to the tagger."""
+        if token.pos not in _CORRECTABLE or not self.morph_vocab.word_is_known(token.text.lower()):
             return
-        oc_pos = {form.tag.POS for form in self.morph_vocab.parse(token.text)}
-        if oc_pos & compatible or not oc_pos & _OC_ADJ:
+        allowed: set[str] = set()
+        for form in self.morph_vocab.parse(token.text):
+            tags = _UD_FOR_OC.get(form.tag.POS)
+            if tags is None:
+                return  # a reading outside NOUN/ADJ/VERB: not our call
+            allowed |= tags
+        if token.pos in allowed or len(allowed) != 1:
             return
-        token.pos = "ADJ"
+        (token.pos,) = allowed
 
     def _adjective_lemma(self, word: str, lemma: str | None) -> str | None:
         """Participles used as adjectives ("потрёпанную") get the infinitive as

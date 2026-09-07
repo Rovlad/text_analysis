@@ -27,6 +27,9 @@ if TYPE_CHECKING:  # avoid a circular import at runtime
 TARGET_POS = {"NOUN", "PROPN", "PRON"}
 SUBJECT_RELS = ("nsubj", "nsubj:pass", "csubj")
 OBJECT_RELS = ("obj", "iobj")
+# relations the parser gives to nominal arguments; an adjective carrying one of
+# these is usually a displaced attribute ("Последний отдали сигнал")
+NOMINAL_RELS = {"nsubj", "nsubj:pass", "obj", "iobj", "obl", "nmod"}
 MAX_CONJ_DEPTH = 5
 
 KIND_LABELS = {"person": "лицо", "object": "предмет", "pronoun": "местоимение"}
@@ -128,8 +131,8 @@ class _Tree:
         if depth > MAX_CONJ_DEPTH:
             return None
         head = self.head(adj)
-        if adj.rel == "amod" and head is not None:
-            return (head, "attributive") if head.pos in TARGET_POS else None
+        if adj.rel == "amod" and head is not None and head.pos in TARGET_POS:
+            return head, "attributive"
         if adj.rel == "conj" and head is not None and head.pos == "ADJ":
             return self.resolve_target(head, depth + 1)
         subj = self.child(adj, SUBJECT_RELS) or (self.subject_of(adj) if adj.rel == "conj" else None)
@@ -139,7 +142,25 @@ class _Tree:
             controller = self.child(head, OBJECT_RELS) or self.subject_of(head)
             if controller is not None:
                 return self._predicative(adj, controller)
-        return self._postposed(adj)
+        return self._displaced(adj) or self._postposed(adj)
+
+    def _displaced(self, adj: Token) -> tuple[Token, str] | None:
+        """Inverted word order ("Последний отдали сигнал") makes the parser read
+        the adjective as a noun argument of the verb. If exactly one noun that
+        depends on the same verb agrees with it in gender, number and case,
+        the adjective describes that noun."""
+        if adj.rel not in NOMINAL_RELS or not _is_full_form(adj):
+            return None
+        head = self.head(adj)
+        if head is None or head.pos not in ("VERB", "AUX"):
+            return None
+        candidates = [
+            c for c in self.children.get(head.id, ())
+            if c is not adj and c.pos in ("NOUN", "PROPN") and agrees(adj, c, case=True)
+        ]
+        if len(candidates) == 1:
+            return candidates[0], "attributive"
+        return None
 
     @staticmethod
     def _predicative(adj: Token, target: Token) -> tuple[Token, str] | None:
@@ -154,12 +175,8 @@ class _Tree:
         """Fallback for a full-form adjective directly after a noun ("бухте сонной"),
         which the parser sometimes attaches elsewhere; require agreement."""
         prev = self.prev.get(adj.id)
-        if prev is None or prev.pos not in ("NOUN", "PROPN"):
+        if prev is None or prev.pos not in ("NOUN", "PROPN") or not _is_full_form(adj):
             return None
-        if adj.feats.get("Variant") == "Short" or adj.feats.get("Degree") == "Cmp":
-            return None
-        if adj.feats.get("Gender") is None and adj.feats.get("Number") != "Plur":
-            return None  # no agreement features to check against
         return (prev, "attributive") if agrees(adj, prev) else None
 
     def subject_of(self, verb: Token) -> Token | None:
@@ -200,8 +217,16 @@ class _Tree:
         return lemma, lemma, kind, None
 
 
-def agrees(adj: Token, target: Token) -> bool:
-    """Number and (for singular) gender agreement, where both sides carry the feature."""
+def _is_full_form(adj: Token) -> bool:
+    """Full (declinable) adjective with agreement features to check against."""
+    if adj.feats.get("Variant") == "Short" or adj.feats.get("Degree") == "Cmp":
+        return False
+    return adj.feats.get("Gender") is not None or adj.feats.get("Number") == "Plur"
+
+
+def agrees(adj: Token, target: Token, case: bool = False) -> bool:
+    """Number and (for singular) gender agreement, optionally case too, where
+    both sides carry the feature."""
     adj_num, target_num = adj.feats.get("Number"), target.feats.get("Number")
     if adj_num and target_num and adj_num != target_num:
         return False
@@ -209,7 +234,17 @@ def agrees(adj: Token, target: Token) -> bool:
         adj_gen, target_gen = adj.feats.get("Gender"), target.feats.get("Gender")
         if adj_gen and target_gen and adj_gen != target_gen:
             return False
+    if case:
+        adj_case, target_case = adj.feats.get("Case"), target.feats.get("Case")
+        if adj_case and target_case and adj_case != target_case:
+            return False
     return True
+
+
+def sort_key(word: str) -> str:
+    """Alphabetical order for Russian: code-point order is right except that ё
+    would sort after я."""
+    return word.lower().replace("ё", "е")
 
 
 def collect_adjectives(
@@ -260,7 +295,7 @@ def collect_adjectives(
 
     for key, entity in entities.items():
         entity.mentions = len(entity.occurrences)
-        entity.adjectives = sorted(groups[key].values(), key=lambda g: (-g.count, g.lemma))
+        entity.adjectives = sorted(groups[key].values(), key=lambda g: sort_key(g.lemma))
         entity.adjective_count = sum(g.count for g in entity.adjectives)
 
-    return sorted(entities.values(), key=lambda e: (-e.adjective_count, -e.mentions, e.label))
+    return sorted(entities.values(), key=lambda e: sort_key(e.label))
