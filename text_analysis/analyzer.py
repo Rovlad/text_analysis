@@ -24,7 +24,7 @@ from natasha import (
     Segmenter,
 )
 
-from .adjectives import EntityAdjectives, collect_adjectives
+from .adjectives import EntityAdjectives, collect_adjectives, sort_key
 
 # Universal Dependencies POS tags emitted by slovnet, with Russian labels for the UI.
 POS_LABELS: dict[str, str] = {
@@ -49,6 +49,8 @@ POS_LABELS: dict[str, str] = {
 
 # Tags that are not "words" for the purpose of word-level statistics.
 NON_WORD_POS = {"PUNCT", "SYM"}
+
+TOP_WORDS_LIMIT = 10
 
 SENTENCE_END = ".!?…"
 _LINE_START = re.compile(r'^(\s*[«"(\[]*)([А-ЯЁ])([а-яё]*)')
@@ -106,6 +108,34 @@ class Stats:
     sentences: int
     unique_lemmas: int
     pos_counts: list[dict[str, Any]]   # sorted by count desc
+    top_words: list[dict[str, Any]] = field(default_factory=list)  # per word class, see _top_words
+
+
+def _word_class(token: Token) -> str | None:
+    """Traditional Russian word classes used for the frequency lists. Gerunds
+    (деепричастия) and participles are VERB/ADJ in Universal Dependencies and
+    are told apart by the VerbForm feature."""
+    verb_form = token.feats.get("VerbForm")
+    if verb_form == "Conv":
+        return "gerund"
+    if token.pos in ("NOUN", "PROPN"):
+        return "noun"
+    if token.pos in ("VERB", "AUX") and verb_form != "Part":
+        return "verb"
+    if token.pos == "ADJ":
+        return "adjective"
+    if token.pos == "ADV":
+        return "adverb"
+    return None
+
+
+WORD_CLASS_LABELS = {
+    "noun": "существительные",   # including proper nouns (PROPN)
+    "verb": "глаголы",
+    "adjective": "прилагательные",
+    "adverb": "наречия",
+    "gerund": "деепричастия",
+}
 
 
 @dataclass
@@ -251,8 +281,7 @@ class RussianAnalyzer:
                 return inflected.word if inflected else lemma
         return lemma
 
-    @staticmethod
-    def _stats(tokens: list[Token], n_sentences: int) -> Stats:
+    def _stats(self, tokens: list[Token], n_sentences: int) -> Stats:
         counts = Counter(t.pos for t in tokens)
         word_tokens = [t for t in tokens if t.pos not in NON_WORD_POS]
         n_words = len(word_tokens)
@@ -275,7 +304,43 @@ class RussianAnalyzer:
             sentences=n_sentences,
             unique_lemmas=len({(t.lemma or t.text).lower() for t in word_tokens}),
             pos_counts=pos_counts,
+            top_words=self._top_words(tokens),
         )
+
+    def _top_words(self, tokens: list[Token], limit: int = TOP_WORDS_LIMIT) -> list[dict[str, Any]]:
+        """The most frequent words of each class, counted by lowercased lemma
+        (gerunds by their own form, since their lemma is the infinitive).
+        A word is shown capitalised when every occurrence was tagged as a
+        proper noun and the dictionary knows it as a name ("Петров"), so a
+        sentence-initial "Кот" still merges with "кот"."""
+        counters: dict[str, Counter] = {key: Counter() for key in WORD_CLASS_LABELS}
+        common: set[str] = set()   # words seen at least once as a common noun
+        for t in tokens:
+            cls = _word_class(t)
+            if cls is None:
+                continue
+            word = (t.text if cls == "gerund" else (t.lemma or t.text)).lower()
+            counters[cls][word] += 1
+            if t.pos != "PROPN":
+                common.add(word)
+
+        def display(word: str) -> str:
+            if word not in common and self._is_proper_noun(word):
+                return word.capitalize()
+            return word
+
+        return [
+            {
+                "key": key,
+                "label": WORD_CLASS_LABELS[key],
+                "total": sum(counter.values()),
+                "words": [
+                    {"word": display(w), "count": n}
+                    for w, n in sorted(counter.items(), key=lambda kv: (-kv[1], sort_key(kv[0])))[:limit]
+                ],
+            }
+            for key, counter in counters.items()
+        ]
 
 
 _analyzer: RussianAnalyzer | None = None

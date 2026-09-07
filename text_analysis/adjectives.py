@@ -45,6 +45,8 @@ class AdjectiveMention:
     target_text: str       # surface form of the noun in this sentence
     target_id: str         # id of the Occurrence this adjective belongs to
     sentence: str
+    start: int = 0         # character offsets of the adjective in the original text
+    stop: int = 0
 
 
 @dataclass
@@ -54,6 +56,8 @@ class Occurrence:
     text: str
     sent_id: int
     sentence: str
+    start: int = 0         # character offsets of the mention in the original text
+    stop: int = 0
 
 
 @dataclass
@@ -196,8 +200,10 @@ class _Tree:
         span = self.span_of.get(target.id)
         if span is not None:
             first = self.span_first[(span.start, span.stop)]
-            return Occurrence(id=first.id, text=span.text, sent_id=first.sent_id, sentence=sentence)
-        return Occurrence(id=target.id, text=target.text, sent_id=target.sent_id, sentence=sentence)
+            return Occurrence(id=first.id, text=span.text, sent_id=first.sent_id, sentence=sentence,
+                              start=span.start, stop=span.stop)
+        return Occurrence(id=target.id, text=target.text, sent_id=target.sent_id, sentence=sentence,
+                          start=target.start, stop=target.stop)
 
     def entity_key(self, target: Token) -> tuple[str, str, str, str | None]:
         """Return (key, label, kind, ner) for a target token."""
@@ -277,6 +283,7 @@ def collect_adjectives(
             lemma=lemma, text=adj.text, token_id=adj.id, sent_id=adj.sent_id,
             relation=relation, target_text=target.text,
             target_id=tree.occurrence(target, sentence).id, sentence=sentence,
+            start=adj.start, stop=adj.stop,
         ))
 
     # Every occurrence of each entity, with or without adjectives (a multi-token name counts once).

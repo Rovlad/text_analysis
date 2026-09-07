@@ -43,3 +43,36 @@ def test_stats(result):
 def test_offsets_cover_original_text(result):
     for t in result.tokens:
         assert TEXT[t.start:t.stop] == t.text
+
+
+def test_top_words():
+    text = ("Кот спал. Кот ел. Кот, улыбаясь, ушёл, а собака, улыбаясь, осталась. "
+            "Старый кот и старая собака быстро бежали. Читавший книгу мальчик спал.")
+    stats = get_analyzer().analyze(text).stats
+    top = {g["key"]: g for g in stats.top_words}
+    assert list(top) == ["noun", "verb", "adjective", "adverb", "gerund"]
+    assert top["noun"]["words"][0] == {"word": "кот", "count": 4}
+    assert top["verb"]["words"][0] == {"word": "спать", "count": 2}
+    assert top["adjective"]["words"][0] == {"word": "старый", "count": 2}
+    assert top["adverb"]["words"] == [{"word": "быстро", "count": 1}]
+    assert top["gerund"]["words"] == [{"word": "улыбаясь", "count": 2}]
+    # gerunds are not counted among verbs, participles neither
+    assert "улыбаться" not in {w["word"] for w in top["verb"]["words"]}
+    assert "читать" not in {w["word"] for w in top["verb"]["words"]}
+    assert top["noun"]["total"] == sum(w["count"] for w in top["noun"]["words"])
+
+
+def test_top_words_proper_nouns_and_auxiliaries():
+    stats = get_analyzer().analyze("Петров был строгим. Петров был добрым.").stats
+    top = {g["key"]: g for g in stats.top_words}
+    assert top["noun"]["words"] == [{"word": "Петров", "count": 2}]
+    assert top["verb"]["words"] == [{"word": "быть", "count": 2}]
+
+
+def test_top_words_limit():
+    text = " ".join(f"слово{i}" for i in range(15)) + "."
+    from text_analysis.analyzer import RussianAnalyzer, Token
+    tokens = [Token(id=f"1_{i}", sent_id=1, text=f"дом{i}", start=0, stop=0, pos="NOUN", pos_label="", lemma=f"дом{i}")
+              for i in range(15)]
+    (nouns,) = [g for g in get_analyzer()._top_words(tokens) if g["key"] == "noun"]
+    assert len(nouns["words"]) == 10 and nouns["total"] == 15

@@ -69,3 +69,10 @@ details.panel > summary h2 { margin: 0; }
 details.panel > :not(summary) { margin-left: .9rem; margin-right: .9rem; }
 details.panel > :last-child { margin-bottom: .9rem; }
 details.panel .entity { background: var(--bg); }
+
+/* Frequency lists */
+.top-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; }
+.top-col h3 { margin: 0 0 .4rem; font-size: .95rem; }
+.top-col ol { margin: 0; padding-left: 1.4rem; }
+.top-col li { display: flex; justify-content: space-between; gap: .5rem; padding: .1rem 0; }
+.top-col li .num { color: var(--muted); font-variant-numeric: tabular-nums; }

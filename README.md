@@ -4,6 +4,8 @@ Paste a text or upload a `.txt` file and get:
 
 * **Stage 1** – a part-of-speech tag for every word plus summary statistics
   (how many nouns, verbs, adjectives, … the text contains);
+* the ten most frequent nouns, verbs, adjectives, adverbs and gerunds
+  (деепричастия), counted by lemma;
 * **Stage 2** – for every person or object mentioned, the adjectives that
   describe it, collected from attributive («старый профессор»), coordinated
   («старый и мудрый профессор»), predicative («профессор был старым») and
@@ -49,16 +51,20 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}` and returns:
               "head_id": "1_2", "rel": "amod"}],
   "spans": [{"start": 0, "stop": 11, "type": "PER", "text": "Иван Петров", "normal": "Иван Петров"}],
   "stats": {"total_tokens": 20, "word_tokens": 18, "sentences": 2, "unique_lemmas": 16,
-            "pos_counts": [{"pos": "NOUN", "label": "существительное", "count": 5, "share": 27.8}]},
+            "pos_counts": [{"pos": "NOUN", "label": "существительное", "count": 5, "share": 27.8}],
+            "top_words": [{"key": "noun", "label": "существительные", "total": 5,
+                           "words": [{"word": "профессор", "count": 2}]}]},
   "entities": [{"key": "профессор", "label": "профессор", "kind": "person", "kind_label": "лицо",
                 "ner": null, "mentions": 2, "adjective_count": 2,
                 "adjectives": [{"lemma": "старый", "count": 1,
                                 "mentions": [{"lemma": "старый", "text": "Старый", "token_id": "1_1",
                                               "sent_id": 1, "relation": "attributive",
                                               "target_text": "профессор", "target_id": "1_2",
-                                              "sentence": "…"}]}],
-                "occurrences": [{"id": "1_2", "text": "профессор", "sent_id": 1, "sentence": "…"},
-                                {"id": "2_1", "text": "Профессор", "sent_id": 2, "sentence": "…"}]}]
+                                              "sentence": "…", "start": 0, "stop": 6}]}],
+                "occurrences": [{"id": "1_2", "text": "профессор", "sent_id": 1, "sentence": "…",
+                                 "start": 7, "stop": 16},
+                                {"id": "2_1", "text": "Профессор", "sent_id": 2, "sentence": "…",
+                                 "start": 46, "stop": 55}]}]
 }
 ```
 

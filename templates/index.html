@@ -35,6 +35,12 @@
         </table>
       </details>
 
+      <details class="panel" data-panel="top">
+        <summary><h2>Частотные слова</h2></summary>
+        <p class="hint">Десять самых частых слов каждого класса (по леммам; имена собственные считаются существительными, деепричастия — по форме).</p>
+        <div class="top-grid" id="top-words"></div>
+      </details>
+
       <details class="panel" data-panel="entities">
         <summary><h2>Прилагательные при лицах и предметах</h2></summary>
         <p class="hint">Для каждого существительного собраны прилагательные, которые его описывают: определения («старый профессор») и сказуемые («профессор был старым»). Нажмите на карточку, чтобы увидеть контексты.</p>
@@ -87,6 +93,7 @@
     }
 
     let currentKind = 'all';
+    let sentenceStart = {};   // sentence id -> offset of the sentence in the text
     document.getElementById('kind-filters').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-kind]');
       if (!btn) return;
@@ -129,6 +136,7 @@
 
     function render(data) {
       const s = data.stats;
+      sentenceStart = Object.fromEntries(data.sentences.map(se => [se.id, se.start]));
       document.getElementById('summary').replaceChildren(
         stat('Предложений', s.sentences), stat('Токенов', s.total_tokens),
         stat('Слов', s.word_tokens), stat('Уникальных лемм', s.unique_lemmas));
@@ -144,6 +152,7 @@
       document.getElementById('legend').replaceChildren(...[...seen].map(pos =>
         el('span', { class: 'pos pos-' + pos }, pos + ' — ' + (POS_LABELS[pos] || pos))));
 
+      renderTopWords(s.top_words);
       renderEntities(data.entities);
 
       // Tagged text: rebuild from character offsets so original spacing is preserved.
@@ -172,6 +181,16 @@
       results.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
+    function renderTopWords(groups) {
+      document.getElementById('top-words').replaceChildren(...groups.map(g => {
+        const body = g.words.length
+          ? el('ol', {}, ...g.words.map(w => el('li', {}, el('span', {}, w.word), el('span', { class: 'num' }, String(w.count)))))
+          : el('p', { class: 'muted' }, 'нет');
+        return el('div', { class: 'top-col' },
+          el('h3', {}, g.label, el('span', { class: 'muted' }, ' ' + g.total)), body);
+      }));
+    }
+
     function renderEntities(entities) {
       const container = document.getElementById('entities');
       if (!entities.length) {
@@ -197,8 +216,10 @@
           const label = adjs.length
             ? el('span', { class: 'chips' }, ...adjs.map(m => el('span', { class: 'chip', title: m.relation === 'attributive' ? 'определение' : 'сказуемое' }, m.lemma)))
             : el('span', { class: 'muted' }, 'без прилагательных');
+          const base = sentenceStart[occ.sent_id] || 0;
           return el('li', {}, label,
-            highlight(occ.sentence, [[occ.text, 'noun'], ...adjs.map(m => [m.text, 'adj'])]));
+            highlight(occ.sentence, [[occ.start - base, occ.stop - base, 'noun'],
+              ...adjs.map(m => [m.start - base, m.stop - base, 'adj'])]));
         });
         const card = el('details', { class: 'entity', 'data-kind': ent.kind }, summary, el('ul', { class: 'mentions' }, ...rows));
         card.hidden = currentKind !== 'all' && ent.kind !== currentKind;
@@ -206,16 +227,16 @@
       }));
     }
 
-    // Wrap the given words in <mark> inside the sentence (first occurrence of each).
-    function highlight(sentence, words) {
+    // Wrap the given [start, stop, class] ranges (offsets within the sentence) in <mark>.
+    function highlight(sentence, ranges) {
       const node = el('span', { class: 'context' });
-      const marks = words.map(([word, cls]) => [sentence.indexOf(word), word, cls])
-        .filter(([i]) => i >= 0).sort((a, b) => a[0] - b[0]);
+      const marks = ranges.filter(([a, b]) => a >= 0 && b <= sentence.length && a < b)
+        .sort((a, b) => a[0] - b[0]);
       let cursor = 0;
-      for (const [i, word, cls] of marks) {
-        if (i < cursor) continue;
-        node.append(sentence.slice(cursor, i), el('mark', { class: cls }, word));
-        cursor = i + word.length;
+      for (const [a, b, cls] of marks) {
+        if (a < cursor) continue;
+        node.append(sentence.slice(cursor, a), el('mark', { class: cls }, sentence.slice(a, b)));
+        cursor = b;
       }
       node.append(sentence.slice(cursor));
       return node;

@@ -168,3 +168,18 @@ def test_dictionary_pos_correction():
         token = SimpleNamespace(text=word, pos=tagged)
         analyzer._fix_pos_from_dictionary(token)
         assert token.pos == expected, word
+
+
+def test_mention_offsets_point_at_the_word_itself():
+    """'радо' also occurs as a prefix of 'радоваться'; offsets must pick the real token."""
+    text = "Ведь сердце радоваться радо\nИ самой малой новизне."
+    result = get_analyzer().analyze(text)
+    entities = {e.key: e for e in result.entities}
+    heart = entities["сердце"]
+    mention = heart.adjectives[0].mentions[0]
+    assert text[mention.start:mention.stop] == "радо"
+    assert mention.start > text.index("радоваться")
+    occ = heart.occurrences[0]
+    assert text[occ.start:occ.stop] == "сердце"
+    sentence = next(s for s in result.sentences if s.id == occ.sent_id)
+    assert occ.sentence[occ.start - sentence.start:occ.stop - sentence.start] == "сердце"
