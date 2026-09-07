@@ -1,7 +1,16 @@
 # Анализ русского текста / Russian text analysis
 
-Stage 1: paste a text or upload a `.txt` file, get a part-of-speech tag for every
-word plus summary statistics (how many nouns, verbs, adjectives, … the text contains).
+Paste a text or upload a `.txt` file and get:
+
+* **Stage 1** – a part-of-speech tag for every word plus summary statistics
+  (how many nouns, verbs, adjectives, … the text contains);
+* **Stage 2** – for every person or object mentioned, the adjectives that
+  describe it, collected from attributive («старый профессор»), coordinated
+  («старый и мудрый профессор»), predicative («профессор был старым») and
+  controlled («профессор казался усталым», «считал книгу важной») constructions.
+  Persons are recognised by named-entity spans (PER) or the `Animacy=Anim`
+  feature; name variants («Иван Петров» / «Петров») are merged; pronoun
+  targets are listed separately until coreference resolution is added.
 
 ## Stack
 
@@ -38,22 +47,29 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}` and returns:
               "pos": "ADJ", "pos_label": "прилагательное", "lemma": "старый",
               "feats": {"Case": "Nom", "Gender": "Masc", "Number": "Sing"},
               "head_id": "1_2", "rel": "amod"}],
+  "spans": [{"start": 0, "stop": 11, "type": "PER", "text": "Иван Петров", "normal": "Иван Петров"}],
   "stats": {"total_tokens": 20, "word_tokens": 18, "sentences": 2, "unique_lemmas": 16,
-            "pos_counts": [{"pos": "NOUN", "label": "существительное", "count": 5, "share": 27.8}]}
+            "pos_counts": [{"pos": "NOUN", "label": "существительное", "count": 5, "share": 27.8}]},
+  "entities": [{"key": "профессор", "label": "профессор", "kind": "person", "kind_label": "лицо",
+                "ner": null, "mentions": 2, "adjective_count": 2,
+                "adjectives": [{"lemma": "старый", "count": 1,
+                                "mentions": [{"lemma": "старый", "text": "Старый", "token_id": "1_1",
+                                              "sent_id": 1, "relation": "attributive",
+                                              "target_text": "профессор", "sentence": "…"}]}]}]
 }
 ```
 
 Tags follow [Universal Dependencies](https://universaldependencies.org/u/pos/).
-Each token already carries its syntactic head (`head_id`) and relation (`rel`), so
-later stages (e.g. "all adjectives describing a given person or object") can be
-built from the same output.
+Each token carries its syntactic head (`head_id`), relation (`rel`) and named-entity
+type (`ner`); `entities` is derived from these in `text_analysis/adjectives.py`.
 
 ## Layout
 
 ```
 app.py                  Flask routes
 text_analysis/          analysis library (framework-independent)
-  analyzer.py           Natasha pipeline, Token/Stats dataclasses
+  analyzer.py           Natasha pipeline, Token/Span/Stats dataclasses
+  adjectives.py         stage 2: adjective -> noun linking over the dependency tree
 templates/index.html    UI
 static/style.css
 tests/
@@ -64,3 +80,5 @@ tests/
 * `setuptools<80` is pinned because pymorphy2 (Natasha's lemmatizer) still imports
   `pkg_resources`, which setuptools removed in 80.0.
 * Natasha's models are trained on news text; quality on poetry or heavy dialect drops.
+* Participles used as adjectives («потрёпанную книгу») are reported in their
+  masculine nominative form («потрёпанный») rather than the verb infinitive.

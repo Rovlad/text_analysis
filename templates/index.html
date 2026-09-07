@@ -19,6 +19,7 @@
           <span id="file-name">Загрузить .txt</span>
         </label>
         <button type="submit" id="submit">Анализировать</button>
+        <button type="button" id="example" class="secondary">Пример</button>
         <span id="status"></span>
       </div>
     </form>
@@ -30,6 +31,16 @@
         <thead><tr><th>Часть речи</th><th>Тег</th><th>Количество</th><th>Доля</th></tr></thead>
         <tbody></tbody>
       </table>
+
+      <h2>Прилагательные при лицах и предметах</h2>
+      <p class="hint">Для каждого существительного собраны прилагательные, которые его описывают: определения («старый профессор») и сказуемые («профессор был старым»). Нажмите на карточку, чтобы увидеть контексты.</p>
+      <div class="filters" id="kind-filters">
+        <button type="button" data-kind="all" class="active">Все</button>
+        <button type="button" data-kind="person">Лица</button>
+        <button type="button" data-kind="object">Предметы</button>
+        <button type="button" data-kind="pronoun">Местоимения</button>
+      </div>
+      <div id="entities"></div>
 
       <h2>Разметка</h2>
       <div class="legend" id="legend"></div>
@@ -49,6 +60,25 @@
     const fileInput = document.getElementById('file');
     const statusEl = document.getElementById('status');
     const results = document.getElementById('results');
+
+    document.getElementById('example').addEventListener('click', () => {
+      document.getElementById('text').value =
+        'Старый и мудрый профессор медленно шёл по тихой улице. Его седая борода развевалась на холодном ветру, ' +
+        'а в руках он держал потрёпанную книгу. Профессор был усталым, но казался довольным. ' +
+        'Маленькая девочка подбежала к нему и весело спросила: «Дедушка, почему небо синее?» ' +
+        'Иван Петров считал эту книгу очень важной. Петров всегда был строгим, но справедливым.';
+    });
+
+    let currentKind = 'all';
+    document.getElementById('kind-filters').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-kind]');
+      if (!btn) return;
+      currentKind = btn.dataset.kind;
+      for (const b of e.currentTarget.querySelectorAll('button')) b.classList.toggle('active', b === btn);
+      for (const card of document.querySelectorAll('#entities .entity')) {
+        card.hidden = currentKind !== 'all' && card.dataset.kind !== currentKind;
+      }
+    });
 
     fileInput.addEventListener('change', () => {
       document.getElementById('file-name').textContent = fileInput.files[0]?.name || 'Загрузить .txt';
@@ -97,6 +127,8 @@
       document.getElementById('legend').replaceChildren(...[...seen].map(pos =>
         el('span', { class: 'pos pos-' + pos }, pos + ' — ' + (POS_LABELS[pos] || pos))));
 
+      renderEntities(data.entities);
+
       // Tagged text: rebuild from character offsets so original spacing is preserved.
       const tagged = document.getElementById('tagged');
       const frag = document.createDocumentFragment();
@@ -121,6 +153,46 @@
 
       results.hidden = false;
       results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function renderEntities(entities) {
+      const container = document.getElementById('entities');
+      if (!entities.length) {
+        container.replaceChildren(el('p', { class: 'hint' }, 'Прилагательных, связанных с существительными, не найдено.'));
+        return;
+      }
+      container.replaceChildren(...entities.map(ent => {
+        const chips = ent.adjectives.map(g =>
+          el('span', { class: 'chip' }, g.lemma, g.count > 1 ? el('b', {}, '×' + g.count) : ''));
+        const summary = el('summary', {},
+          el('span', { class: 'entity-name' }, ent.label),
+          el('span', { class: 'kind kind-' + ent.kind }, ent.kind_label + (ent.ner ? ' · ' + ent.ner : '')),
+          el('span', { class: 'muted' }, `упоминаний: ${ent.mentions}`),
+          el('span', { class: 'chips' }, ...chips));
+        const rows = ent.adjectives.flatMap(g => g.mentions.map(m =>
+          el('li', {},
+            el('span', { class: 'chip' }, m.lemma),
+            el('span', { class: 'muted' }, m.relation === 'attributive' ? 'определение' : 'сказуемое'),
+            highlight(m.sentence, m.text, m.target_text))));
+        const card = el('details', { class: 'entity', 'data-kind': ent.kind }, summary, el('ul', { class: 'mentions' }, ...rows));
+        card.hidden = currentKind !== 'all' && ent.kind !== currentKind;
+        return card;
+      }));
+    }
+
+    // Wrap the adjective and its noun in <mark> inside the sentence (first occurrence of each).
+    function highlight(sentence, adjective, noun) {
+      const node = el('span', { class: 'context' });
+      const marks = [[sentence.indexOf(adjective), adjective], [sentence.indexOf(noun), noun]]
+        .filter(([i]) => i >= 0).sort((a, b) => a[0] - b[0]);
+      let cursor = 0;
+      for (const [i, word] of marks) {
+        if (i < cursor) continue;
+        node.append(sentence.slice(cursor, i), el('mark', { class: word === adjective ? 'adj' : 'noun' }, word));
+        cursor = i + word.length;
+      }
+      node.append(sentence.slice(cursor));
+      return node;
     }
 
     function stat(label, value) {

@@ -39,3 +39,21 @@ td.feats { color: var(--muted); font-size: .85rem; }
 .pos-ADP { background: var(--ADP); } .pos-CCONJ { background: var(--CCONJ); } .pos-SCONJ { background: var(--SCONJ); }
 .pos-PART { background: var(--PART); } .pos-INTJ { background: var(--INTJ); } .pos-PUNCT { background: var(--PUNCT); }
 .pos-SYM { background: var(--SYM); } .pos-X { background: var(--X); }
+
+/* Stage 2: adjectives per entity */
+button.secondary { background: #fff; color: var(--accent); border: 1px solid var(--accent); }
+.filters { display: flex; gap: .4rem; margin-bottom: .75rem; }
+.filters button { background: #fff; color: var(--fg); border: 1px solid var(--border); font-weight: 500; padding: .35rem .8rem; }
+.filters button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.entity { background: #fff; border: 1px solid var(--border); border-radius: 8px; margin-bottom: .5rem; }
+.entity summary { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; padding: .6rem .9rem; cursor: pointer; }
+.entity-name { font-weight: 700; font-size: 1.05rem; }
+.kind { font-size: .75rem; padding: .05rem .45rem; border-radius: 4px; background: #e5e7eb; }
+.kind-person { background: #dcfce7; } .kind-object { background: #dbeafe; } .kind-pronoun { background: #f3e8ff; }
+.muted { color: var(--muted); font-size: .85rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .3rem; flex-basis: 100%; }
+.chip { display: inline-block; background: var(--ADJ); padding: .05rem .5rem; border-radius: 999px; font-size: .9rem; }
+.chip b { margin-left: .25rem; color: var(--muted); font-weight: 600; }
+.mentions { list-style: none; margin: 0; padding: .25rem .9rem .75rem; border-top: 1px solid var(--border); }
+.mentions li { display: grid; grid-template-columns: auto auto 1fr; gap: .6rem; align-items: baseline; padding: .3rem 0; }
+mark.adj { background: var(--ADJ); } mark.noun { background: var(--NOUN); }

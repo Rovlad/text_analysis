@@ -1,4 +1,5 @@
 """Russian text analysis toolkit built on top of Natasha."""
-from .analyzer import RussianAnalyzer, get_analyzer, POS_LABELS
+from .adjectives import EntityAdjectives, collect_adjectives
+from .analyzer import POS_LABELS, RussianAnalyzer, get_analyzer
 
-__all__ = ["RussianAnalyzer", "get_analyzer", "POS_LABELS"]
+__all__ = ["RussianAnalyzer", "get_analyzer", "POS_LABELS", "EntityAdjectives", "collect_adjectives"]
