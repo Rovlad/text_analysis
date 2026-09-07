@@ -4,8 +4,8 @@ Paste a text or upload a `.txt` file and get:
 
 * **Stage 1** – a part-of-speech tag for every word plus summary statistics
   (how many nouns, verbs, adjectives, … the text contains);
-* the ten most frequent nouns, verbs, adjectives, adverbs and gerunds
-  (деепричастия), counted by lemma;
+* the ten most frequent nouns, verbs, adjectives, adverbs, participles and
+  gerunds (причастия, деепричастия), counted by lemma;
 * **Stage 2** – for every person or object mentioned, the adjectives that
   describe it, collected from attributive («старый профессор»), coordinated
   («старый и мудрый профессор»), predicative («профессор был старым») and
@@ -68,7 +68,10 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}` and returns:
 }
 ```
 
-Tags follow [Universal Dependencies](https://universaldependencies.org/u/pos/).
+Tags follow [Universal Dependencies](https://universaldependencies.org/u/pos/), with
+two derived tags for classes that UD folds into VERB/ADJ: `PRT` (причастие, from
+`VerbForm=Part` or a dictionary participle reading of an ADJ-tagged word) and `CONV`
+(деепричастие, from `VerbForm=Conv`). The tagger's original tag is kept in `ud_pos`.
 Each token carries its syntactic head (`head_id`), relation (`rel`) and named-entity
 type (`ner`); `entities` is derived from these in `text_analysis/adjectives.py`.
 

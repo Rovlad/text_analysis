@@ -137,7 +137,7 @@ class _Tree:
         head = self.head(adj)
         if adj.rel == "amod" and head is not None and head.pos in TARGET_POS:
             return head, "attributive"
-        if adj.rel == "conj" and head is not None and head.pos == "ADJ":
+        if adj.rel == "conj" and head is not None and head.pos in ("ADJ", "PRT"):
             return self.resolve_target(head, depth + 1)
         subj = self.child(adj, SUBJECT_RELS) or (self.subject_of(adj) if adj.rel == "conj" else None)
         if subj is not None:
@@ -263,7 +263,8 @@ def collect_adjectives(
     groups: dict[str, dict[str, AdjectiveGroup]] = defaultdict(dict)
 
     for adj in tokens:
-        if adj.pos != "ADJ":
+        # adjectives, plus participles the tagger itself treated as adjectives ("потрёпанную книгу")
+        if not (adj.pos == "ADJ" or (adj.pos == "PRT" and adj.ud_pos == "ADJ")):
             continue
         resolved = tree.resolve_target(adj)
         if resolved is None:

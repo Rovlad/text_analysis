@@ -1,6 +1,6 @@
 :root {
   --bg: #fafaf7; --fg: #1f2328; --muted: #656d76; --border: #d8dde3; --accent: #1f5fbf;
-  --NOUN: #dbeafe; --PROPN: #c7d2fe; --ADJ: #fde68a; --VERB: #fecaca; --AUX: #fecdd3;
+  --NOUN: #dbeafe; --PROPN: #c7d2fe; --ADJ: #fde68a; --PRT: #fdba74; --VERB: #fecaca; --CONV: #f9a8a8; --AUX: #fecdd3;
   --ADV: #d9f99d; --PRON: #e9d5ff; --DET: #f5d0fe; --NUM: #fed7aa; --ADP: #e5e7eb;
   --CCONJ: #cffafe; --SCONJ: #a5f3fc; --PART: #f3e8ff; --INTJ: #fbcfe8; --PUNCT: transparent;
   --SYM: #e5e7eb; --X: #e5e7eb;
@@ -39,6 +39,7 @@ td.feats { color: var(--muted); font-size: .85rem; }
 .pos-ADP { background: var(--ADP); } .pos-CCONJ { background: var(--CCONJ); } .pos-SCONJ { background: var(--SCONJ); }
 .pos-PART { background: var(--PART); } .pos-INTJ { background: var(--INTJ); } .pos-PUNCT { background: var(--PUNCT); }
 .pos-SYM { background: var(--SYM); } .pos-X { background: var(--X); }
+.pos-PRT { background: var(--PRT); } .pos-CONV { background: var(--CONV); }
 
 /* Stage 2: adjectives per entity */
 button.secondary { background: #fff; color: var(--accent); border: 1px solid var(--accent); }
@@ -66,8 +67,9 @@ details.panel > summary::-webkit-details-marker { display: none; }
 details.panel > summary::before { content: "▸"; color: var(--muted); font-size: .9rem; transition: transform .15s; }
 details.panel[open] > summary::before { transform: rotate(90deg); }
 details.panel > summary h2 { margin: 0; }
-details.panel > :not(summary) { margin-left: .9rem; margin-right: .9rem; }
-details.panel > :last-child { margin-bottom: .9rem; }
+details.panel > .panel-body { max-height: 60vh; min-height: 8rem; overflow: auto; padding: 0 .9rem .9rem; }
+details.panel > .panel-body > :first-child { margin-top: 0; }
+details.panel .panel-body thead th { position: sticky; top: 0; z-index: 1; }
 details.panel .entity { background: var(--bg); }
 
 /* Frequency lists */

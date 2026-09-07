@@ -26,12 +26,16 @@ from natasha import (
 
 from .adjectives import EntityAdjectives, collect_adjectives, sort_key
 
-# Universal Dependencies POS tags emitted by slovnet, with Russian labels for the UI.
+# Universal Dependencies POS tags emitted by slovnet, plus two derived tags for the
+# traditional Russian classes that UD folds into VERB/ADJ: PRT (причастие) and
+# CONV (деепричастие). Russian labels are used in the UI.
 POS_LABELS: dict[str, str] = {
     "NOUN": "существительное",
     "PROPN": "имя собственное",
     "ADJ": "прилагательное",
+    "PRT": "причастие",
     "VERB": "глагол",
+    "CONV": "деепричастие",
     "AUX": "вспомогательный глагол",
     "ADV": "наречие",
     "PRON": "местоимение",
@@ -74,9 +78,10 @@ class Token:
     text: str
     start: int         # character offsets into the original text
     stop: int
-    pos: str           # UD tag, e.g. NOUN
+    pos: str           # UD tag, e.g. NOUN, or derived PRT / CONV (see POS_LABELS)
     pos_label: str     # human-readable Russian label
     lemma: str | None
+    ud_pos: str = ""   # the tagger's original UD tag (ADJ or VERB for PRT, VERB for CONV)
     feats: dict[str, str] = field(default_factory=dict)
     head_id: str | None = None   # syntax head token id ("1_0" means root)
     rel: str | None = None       # UD dependency relation, e.g. amod, nsubj
@@ -111,22 +116,19 @@ class Stats:
     top_words: list[dict[str, Any]] = field(default_factory=list)  # per word class, see _top_words
 
 
+_WORD_CLASS_FOR_POS = {
+    "NOUN": "noun", "PROPN": "noun",
+    "VERB": "verb", "AUX": "verb",
+    "ADJ": "adjective",
+    "ADV": "adverb",
+    "PRT": "participle",
+    "CONV": "gerund",
+}
+
+
 def _word_class(token: Token) -> str | None:
-    """Traditional Russian word classes used for the frequency lists. Gerunds
-    (деепричастия) and participles are VERB/ADJ in Universal Dependencies and
-    are told apart by the VerbForm feature."""
-    verb_form = token.feats.get("VerbForm")
-    if verb_form == "Conv":
-        return "gerund"
-    if token.pos in ("NOUN", "PROPN"):
-        return "noun"
-    if token.pos in ("VERB", "AUX") and verb_form != "Part":
-        return "verb"
-    if token.pos == "ADJ":
-        return "adjective"
-    if token.pos == "ADV":
-        return "adverb"
-    return None
+    """Traditional Russian word classes used for the frequency lists."""
+    return _WORD_CLASS_FOR_POS.get(token.pos)
 
 
 WORD_CLASS_LABELS = {
@@ -134,6 +136,7 @@ WORD_CLASS_LABELS = {
     "verb": "глаголы",
     "adjective": "прилагательные",
     "adverb": "наречия",
+    "participle": "причастия",
     "gerund": "деепричастия",
 }
 
@@ -181,10 +184,14 @@ class RussianAnalyzer:
         doc.tag_morph(self.morph_tagger)
         doc.parse_syntax(self.syntax_parser)
         doc.tag_ner(self.ner_tagger)
+        derived_pos: dict[str, str] = {}   # token id -> PRT / CONV where applicable
         for token in doc.tokens:
             self._fix_pos_from_dictionary(token)
             token.lemmatize(self.morph_vocab)
-            if token.pos == "ADJ":
+            derived = self._derived_pos(token)
+            if derived:
+                derived_pos[token.id] = derived
+            if token.pos == "ADJ" or derived == "PRT":
                 token.lemma = self._adjective_lemma(token.text, token.lemma)
         for span in doc.spans:
             span.normalize(self.morph_vocab)
@@ -211,8 +218,9 @@ class RussianAnalyzer:
                 text=text[t.start:t.stop],
                 start=t.start,
                 stop=t.stop,
-                pos=t.pos or "X",
-                pos_label=POS_LABELS.get(t.pos or "X", t.pos or "X"),
+                pos=derived_pos.get(t.id, t.pos or "X"),
+                pos_label=POS_LABELS.get(derived_pos.get(t.id, t.pos or "X"), t.pos or "X"),
+                ud_pos=t.pos or "X",
                 lemma=t.lemma,
                 feats=dict(t.feats or {}),
                 head_id=t.head_id,
@@ -271,15 +279,38 @@ class RussianAnalyzer:
             return
         (token.pos,) = allowed
 
+    def _derived_pos(self, token) -> str | None:
+        """PRT for participles and CONV for gerunds, which Universal Dependencies
+        tags as VERB (with VerbForm=Part/Conv) or, for attributive participles
+        such as "потрёпанную", as plain ADJ; the latter are recognised through
+        the dictionary."""
+        verb_form = (token.feats or {}).get("VerbForm")
+        if token.pos in ("VERB", "AUX"):
+            if verb_form == "Conv":
+                return "CONV"
+            if verb_form == "Part":
+                return "PRT"
+        elif token.pos == "ADJ" and self._participle_form(token.text, token.lemma) is not None:
+            return "PRT"
+        return None
+
+    def _participle_form(self, word: str, lemma: str | None):
+        """The dictionary reading under which ``word`` is a participle with the
+        given lemma, or None."""
+        for form in self.morph_vocab.parse(word):
+            if form.tag.POS in ("PRTF", "PRTS") and form.normal == lemma:
+                return form
+        return None
+
     def _adjective_lemma(self, word: str, lemma: str | None) -> str | None:
         """Participles used as adjectives ("потрёпанную") get the infinitive as
         their pymorphy normal form; return the masculine nominative singular
         participle ("потрёпанный") instead, so it reads as an adjective."""
-        for form in self.morph_vocab.parse(word):
-            if "PRTF" in str(form.tag) and form.normal == lemma:
-                inflected = form.inflect({"Nom", "Sing", "Masc"})
-                return inflected.word if inflected else lemma
-        return lemma
+        form = self._participle_form(word, lemma)
+        if form is None:
+            return lemma
+        inflected = form.inflect({"Nom", "Sing", "Masc"})
+        return inflected.word if inflected else lemma
 
     def _stats(self, tokens: list[Token], n_sentences: int) -> Stats:
         counts = Counter(t.pos for t in tokens)

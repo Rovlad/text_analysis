@@ -50,7 +50,8 @@ def test_top_words():
             "Старый кот и старая собака быстро бежали. Читавший книгу мальчик спал.")
     stats = get_analyzer().analyze(text).stats
     top = {g["key"]: g for g in stats.top_words}
-    assert list(top) == ["noun", "verb", "adjective", "adverb", "gerund"]
+    assert list(top) == ["noun", "verb", "adjective", "adverb", "participle", "gerund"]
+    assert top["participle"]["words"] == [{"word": "читавший", "count": 1}]
     assert top["noun"]["words"][0] == {"word": "кот", "count": 4}
     assert top["verb"]["words"][0] == {"word": "спать", "count": 2}
     assert top["adjective"]["words"][0] == {"word": "старый", "count": 2}
@@ -76,3 +77,21 @@ def test_top_words_limit():
               for i in range(15)]
     (nouns,) = [g for g in get_analyzer()._top_words(tokens) if g["key"] == "noun"]
     assert len(nouns["words"]) == 10 and nouns["total"] == 15
+
+
+def test_participles_and_gerunds_get_their_own_tags():
+    text = ("Улыбаясь, он вошёл. Читавший книгу мальчик уснул. "
+            "Книга, лежавшая на столе, была прочитана. Он держал потрёпанную книгу.")
+    result = get_analyzer().analyze(text)
+    by_text = {t.text: t for t in result.tokens}
+    assert (by_text["Улыбаясь"].pos, by_text["Улыбаясь"].ud_pos) == ("CONV", "VERB")
+    assert (by_text["Читавший"].pos, by_text["Читавший"].ud_pos) == ("PRT", "ADJ")
+    assert (by_text["лежавшая"].pos, by_text["лежавшая"].ud_pos) == ("PRT", "VERB")
+    assert (by_text["прочитана"].pos, by_text["прочитана"].ud_pos) == ("PRT", "VERB")
+    assert (by_text["потрёпанную"].pos, by_text["потрёпанную"].lemma) == ("PRT", "потрёпанный")
+    assert by_text["лежавшая"].lemma == "лежавший"
+    assert by_text["вошёл"].pos == "VERB" and by_text["книгу"].pos == "NOUN"
+    counts = {p["pos"]: p["count"] for p in result.stats.pos_counts}
+    assert counts["PRT"] == 4 and counts["CONV"] == 1 and counts["VERB"] == 3 and counts["AUX"] == 1
+    labels = {p["pos"]: p["label"] for p in result.stats.pos_counts}
+    assert labels["PRT"] == "причастие" and labels["CONV"] == "деепричастие"

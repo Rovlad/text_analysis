@@ -29,20 +29,27 @@
       <div class="summary" id="summary"></div>
       <details class="panel" data-panel="pos">
         <summary><h2>Части речи</h2></summary>
+        <div class="panel-body">
         <table id="pos-table">
           <thead><tr><th>Часть речи</th><th>Тег</th><th>Количество</th><th>Доля</th></tr></thead>
           <tbody></tbody>
         </table>
+        </div>
+
       </details>
 
       <details class="panel" data-panel="top">
         <summary><h2>Частотные слова</h2></summary>
-        <p class="hint">Десять самых частых слов каждого класса (по леммам; имена собственные считаются существительными, деепричастия — по форме).</p>
+        <div class="panel-body">
+        <p class="hint">Десять самых частых слов каждого класса (по леммам; имена собственные считаются существительными, причастия — по форме мужского рода, деепричастия — по форме).</p>
         <div class="top-grid" id="top-words"></div>
+        </div>
+
       </details>
 
       <details class="panel" data-panel="entities">
         <summary><h2>Прилагательные при лицах и предметах</h2></summary>
+        <div class="panel-body">
         <p class="hint">Для каждого существительного собраны прилагательные, которые его описывают: определения («старый профессор») и сказуемые («профессор был старым»). Нажмите на карточку, чтобы увидеть контексты.</p>
         <div class="filters" id="kind-filters">
           <button type="button" data-kind="all" class="active">Все</button>
@@ -51,20 +58,28 @@
           <button type="button" data-kind="pronoun">Местоимения</button>
         </div>
         <div id="entities"></div>
+        </div>
+
       </details>
 
       <details class="panel" data-panel="tagged">
         <summary><h2>Разметка</h2></summary>
+        <div class="panel-body">
         <div class="legend" id="legend"></div>
         <div id="tagged"></div>
+        </div>
+
       </details>
 
       <details class="panel" data-panel="tokens">
         <summary><h2>Таблица слов</h2></summary>
+        <div class="panel-body">
         <table id="token-table">
           <thead><tr><th>#</th><th>Слово</th><th>Лемма</th><th>Часть речи</th><th>Признаки</th></tr></thead>
           <tbody></tbody>
         </table>
+        </div>
+
       </details>
     </section>
   </main>
