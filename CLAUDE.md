@@ -91,3 +91,38 @@ Tests run the real Natasha models on short Russian fixtures (no mocking), so the
 («старый профессор» → attributive link). When fixing a parser/tagger slip, add the offending phrase as a test case;
 `tests/test_adjectives.py` shows the pattern, including building `Token` objects by hand for unit-level checks of
 `agrees` and `collect_adjectives`.
+
+## Possible next steps (not started; ideas from a corpus study of Balmont's «безглагольность»)
+
+Stage 3 was built so that these can be added without new data: every predicate token is already typed, verse
+lines carry `line_id`, and per-line/per-sentence counts exist in `Predication`.
+
+**Option A — event modes and their transitions** (per verse line; per sentence for prose). Assign one of five modes
+with ordered rules on the existing predicate kinds: «Действие» (a finite action verb) → «Наблюдение» (finite verbs
+present, all perception) → «Состояние» (a state verb, a copula or a nominal predicate with a subject, e.g. «Ночь
+тиха», «Я — один») → «Номинализация» (no finite verb, but a deverbal noun, participle or gerund) → «Изображение»
+(everything else without a verb: bare nominatives, noun/adjective chains). Keep the counts the rule used so the UI
+can explain the label. Over the mode sequence compute mode shares, runs and the longest run, a 5×5 transition matrix
+(counts and row shares), the self-transition share («fixation of the image» vs «pulsation») and the migration
+direction (image→action minus action→image). Pure Python. UI: colour the left edge of each `.line` by mode (five
+new CSS vars next to `--NOUN…--CONV`), a one-cell-per-line mode strip above the «Событийность» panel, a shaded
+transition matrix drawn like the sentence-length histogram, a mode filter in the tagged view, a «Режим» column in
+`predication.csv`. Do not copy the corpus study's scorer: it made every verb-free line «Изображение».
+
+**Option B — comparison and reference profiles.** Accept several files per request (`request.files.getlist`) and
+render a side-by-side table of stage 3 densities and mode shares; ship reference numbers for Fet, Tyutchev, Balmont,
+Blok and the 11 symbolists (from the PoeTree.ru corpus) as a JSON next to the text, clearly labelled as computed
+with a different tagger, or better recompute them with this pipeline via a one-off script under `scripts/`.
+
+**Option C — writer-facing diagnostics** (from the study's «как писать безглагольную прозу» rules): flag static
+stretches where consecutive verb-free lines add no new noun/adjective lemmas («плотность события»), mark «всплески
+действия» (a finite action verb after ≥ N verb-free lines), report how often the mode changes (alternation
+предмет → состояние → восприятие → действие). Markers go on the mode strip from option A.
+
+**Option D — quality gate for stage 3.** Extend the gold format with an optional `lines: [{line, mode, finite,
+nominal}]` block and give `evaluate.py` a second task (`--task predication`) with its own baseline key; start with
+the poems the study hand-counted (Fet «Шёпот, робкое дыханье» 0 finite verbs, Balmont «Безглагольность» 14, Blok
+«Ночь, улица, фонарь, аптека» 5, Khlebnikov «Заклятие смехом» 10).
+
+Known stage 3 limits to keep in mind: «уходящие дали» is parsed as a verb; the action/state/perception lists are
+lexical, so metaphorical motion («луга убегают») counts as action.
