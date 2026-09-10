@@ -42,6 +42,7 @@
         <button type="button" data-export="tokens" title="Все слова с леммой, частью речи, признаками и синтаксической связью">tokens.csv</button>
         <button type="button" data-export="sentences" title="Предложения с числом слов и границами в тексте">sentences.csv</button>
         <button type="button" data-export="lines" title="Стихотворные строки с номером строфы, числом слов и границами в тексте (только для стихов)">lines.csv</button>
+        <button type="button" data-export="predication" title="Сказуемые по строкам (стихи) или по предложениям (проза): личные глаголы, неличные формы, именные и назывные">predication.csv</button>
         <button type="button" data-export="json" title="Полный ответ /api/analyze">analysis.json</button>
       </div>
       <details class="panel" data-panel="pos">
@@ -73,6 +74,33 @@
         <div class="top-grid" id="top-words"></div>
         </div>
 
+      </details>
+
+      <details class="panel" data-panel="predication">
+        <summary><h2>Событийность</h2></summary>
+        <div class="panel-body">
+        <p class="hint">Какими средствами текст выражает сказуемое: личными глаголами, неличными формами, именными сказуемыми и назывными предложениями. Доли считаются от числа слов.</p>
+        <div class="summary" id="predication-summary"></div>
+        <div class="top-grid">
+          <div>
+            <h3 class="sub">Типы сказуемого</h3>
+            <table id="predication-kinds">
+              <thead><tr><th>Тип</th><th>Количество</th><th>Доля</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div>
+            <h3 class="sub">Личные глаголы по значению</h3>
+            <div class="top-grid" id="verb-classes"></div>
+            <p class="muted" id="nominalizations"></p>
+          </div>
+        </div>
+        <h3 class="sub" id="predication-units-title"></h3>
+        <table id="predication-units">
+          <thead><tr><th>#</th><th>Слов</th><th>Личных глаголов</th><th>Неличных форм</th><th>Именных и назывных</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        </div>
       </details>
 
       <details class="panel" data-panel="entities">
@@ -181,6 +209,12 @@
       lines: d => download('lines.csv', csv(
         ['id', 'Строфа', 'Слов', 'Начало', 'Конец', 'Текст'],
         d.lines.map(l => [l.id, l.stanza, l.words, l.start, l.stop, l.text])), 'text/csv'),
+      predication: d => {
+        const p = d.predication, verse = d.form === 'verse';
+        download('predication.csv', csv(
+          [verse ? 'Строка' : 'Предложение', 'Слов', 'Личных глаголов', 'Неличных форм', 'Именных и назывных', 'Без глагола'],
+          (verse ? p.lines : p.sentences).map(u => [u.id, u.words, u.finite, u.nonfinite, u.nominal, u.verb_free ? 'да' : ''])), 'text/csv');
+      },
       json: d => download('analysis.json', JSON.stringify(d), 'application/json'),
     };
     document.getElementById('export').addEventListener('click', (e) => {
@@ -285,6 +319,7 @@
         el('span', { class: 'pos pos-' + pos }, pos + ' — ' + (POS_LABELS[pos] || pos))));
 
       renderTopWords(s.top_words);
+      predicationView.setData(data);
       entityView.setData(data.entities);
       taggedView.setData(data);
 
@@ -362,6 +397,41 @@
       }));
     }
 
+    function renderPredication(data) {
+      const p = data.predication, verse = data.form === 'verse';
+      const d = p.densities;
+      const tiles = [
+        stat('Глаголов на 100 слов', d.verb_density),
+        stat('Личных глаголов на 100 слов', d.finite_density),
+        stat('Именных и назывных на 100 слов', d.nominal_predicate_density),
+        stat('Отглагольных существительных', p.nominalizations),
+      ];
+      if (verse) {
+        tiles.push(stat('Строк без глагола', p.verb_free_line_ratio == null ? '—' : `${p.verb_free_lines} (${p.verb_free_line_ratio} %)`));
+        tiles.push(stat('Самая длинная серия без глагола', p.longest_verb_free_run));
+      } else {
+        tiles.push(stat('Предложений без глагола', p.verb_free_sentences));
+      }
+      document.getElementById('predication-summary').replaceChildren(...tiles);
+      document.querySelector('#predication-kinds tbody').replaceChildren(...p.kinds.map(k => el('tr', {},
+        el('td', {}, k.label), el('td', { class: 'num' }, String(k.count)), el('td', { class: 'num' }, k.share + ' %'))));
+      document.getElementById('verb-classes').replaceChildren(...p.verb_classes.map(g => el('div', { class: 'top-col' },
+        el('h3', {}, g.label, el('span', { class: 'muted' }, ` ${g.count} (${g.share} %)`)),
+        g.words.length
+          ? el('ol', {}, ...g.words.slice(0, 10).map(w => el('li', {}, el('span', {}, w.word), el('span', { class: 'num' }, String(w.count)))))
+          : el('p', { class: 'muted' }, 'нет'))));
+      document.getElementById('nominalizations').textContent = p.nominalization_words.length
+        ? 'Отглагольные существительные: ' + p.nominalization_words.map(w => w.word + (w.count > 1 ? ' ×' + w.count : '')).join(', ')
+        : '';
+      const units = verse ? p.lines : p.sentences;
+      document.getElementById('predication-units-title').textContent = verse ? 'По строкам' : 'По предложениям';
+      document.querySelector('#predication-units thead th').textContent = verse ? 'Строка' : 'Предложение';
+      document.querySelector('#predication-units tbody').replaceChildren(...units.map(u => el('tr', { class: u.verb_free ? 'verb-free' : '' },
+        el('td', { class: 'num' }, String(u.id)), el('td', { class: 'num' }, String(u.words)),
+        el('td', { class: 'num' }, String(u.finite)), el('td', { class: 'num' }, String(u.nonfinite)),
+        el('td', { class: 'num' }, String(u.nominal)))));
+    }
+
     // Builds a panel's content only while the panel is open; large texts make these views expensive.
     function lazyPanel(name, build) {
       const panel = document.querySelector(`details[data-panel="${name}"]`);
@@ -413,6 +483,7 @@
     });
 
     const entityView = lazyPanel('entities', renderEntities);
+    const predicationView = lazyPanel('predication', renderPredication);
 
     function renderEntities(entities) {
       const container = document.getElementById('entities');

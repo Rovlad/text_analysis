@@ -5,8 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 A Flask web app that analyses Russian text with [Natasha](https://github.com/natasha/natasha): POS tags and
-statistics for every word (stage 1), and per person/object the adjectives that describe it, derived from the
-dependency tree (stage 2). UI strings, labels and error messages are in Russian; code and comments are in English.
+statistics for every word (stage 1), per person/object the adjectives that describe it, derived from the
+dependency tree (stage 2), and the predication profile of the text (stage 3: finite vs non-finite vs nominal
+predicates, verb-free verse lines, deverbal nouns, action/state/perception verbs). UI strings, labels and error messages are in Russian; code and comments are in English.
 README.md documents the API response shape and the linguistic rules in detail; keep it in sync when changing either.
 
 ## Commands
@@ -40,7 +41,8 @@ Post-processing that corrects the news-trained tagger lives here and is worth kn
   Words with a plausible proper-name reading (pymorphy score ≥ `_PROPER_MIN_SCORE`), all-caps words, and the first
   line after a blank line are left alone;
 - dictionary POS correction: a word tagged NOUN/ADJ/VERB that pymorphy knows only under another of those tags is
-  retagged; a PROPN known only as an adjective («Усталый Петров») becomes ADJ unless it is a whole NER span;
+  retagged; a PROPN known only as an adjective («Усталый Петров») or only as a verb («Войди на закате») becomes
+  ADJ/VERB unless it is a whole NER span;
 - derived tags `PRT` (participle) and `CONV` (gerund) that UD folds into VERB/ADJ; the tagger's tag is kept in `ud_pos`;
 - adjectival participles get a masculine-nominative lemma («потрёпанный») instead of the infinitive.
 
@@ -66,6 +68,14 @@ NER type) are merged by `_canonical_names` only when a name has exactly one long
 PROPN joins a name if exactly one known name contains its lemma. Entities are classified `person` / `object` /
 `pronoun` and everything is sorted with `sort_key` (alphabetical, Cyrillic-aware). An adjective reached through a
 resolved pronoun carries `via="pronoun"` and the pronoun occurrence `pronoun=True`.
+
+**`text_analysis/predication.py`** — `collect_predication(tokens, sentences, lines)` classifies every predicate
+token (`finite`, `infinitive`, `participle`, `gerund`, `nominal` = has a `cop`/subject child or a short-form root,
+`nominative` = noun root with neither; a token that is itself a subject is never a predicate), counts
+nominalisations by suffix (`NOMINALIZATION_SUFFIXES`, deverbal only, ё folded) and sorts finite verbs by lemma
+into `STATE_VERBS` / `PERCEPTION_VERBS` / action. Per-unit counts go by verse line (verse) and by sentence
+(always); a VERB without `VerbForm` counts as finite because dictionary-retagged verbs carry no verb features.
+Densities are per 100 word tokens and keep the names of the Balmont corpus study they were taken from.
 
 **Quality gate**: `tests/gold/*.json` are annotated texts; `tests/test_gold.py` fails if `evaluate.py`'s total link
 F1 drops below `tests/gold/baseline.json`. When a rule change is a deliberate improvement, add or fix gold links,

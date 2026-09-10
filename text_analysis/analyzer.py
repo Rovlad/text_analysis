@@ -27,6 +27,7 @@ from natasha.segment import Segmenter, Sent
 from razdel import sentenize
 
 from .adjectives import NON_DESCRIPTIVE, EntityAdjectives, collect_adjectives, map_tokens_to_spans, sort_key
+from .predication import Predication, collect_predication
 
 # Universal Dependencies POS tags emitted by slovnet, plus two derived tags for the
 # traditional Russian classes that UD folds into VERB/ADJ: PRT (причастие) and
@@ -244,6 +245,7 @@ class AnalysisResult:
     entities: list[EntityAdjectives]   # adjectives grouped by person/object
     form: str = "prose"                # "verse" or "prose" (detected or forced)
     lines: list[Line] = field(default_factory=list)   # verse lines; empty for prose
+    predication: Predication | None = None   # stage 3: how the text expresses its predicates
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -356,6 +358,7 @@ class RussianAnalyzer:
             entities=collect_adjectives(tokens, spans, span_of, resolve_pronouns=resolve_pronouns),
             form=form,
             lines=lines,
+            predication=collect_predication(tokens, sentences, lines),
         )
 
     @staticmethod
@@ -423,7 +426,9 @@ class RussianAnalyzer:
 
         A capitalised adjective next to a name ("Усталый Петров") is often
         tagged PROPN; it becomes ADJ when the dictionary knows it only as an
-        adjective and it is not a whole named-entity span (``is_name``)."""
+        adjective and it is not a whole named-entity span (``is_name``). The
+        same goes for a line-initial imperative in verse ("Войди на закате")
+        that the dictionary knows only as a verb."""
         if token.pos not in _CORRECTABLE or not self.morph_vocab.word_is_known(token.text.lower()):
             return
         forms = self.morph_vocab.parse(token.text)
@@ -434,9 +439,9 @@ class RussianAnalyzer:
                 return  # a reading outside NOUN/ADJ/VERB: not our call
             allowed |= tags
         if token.pos == "PROPN":
-            if (allowed == {"ADJ"} and not is_name
+            if (allowed in ({"ADJ"}, {"VERB"}) and not is_name
                     and not any(g in str(f.tag) for f in forms for g in _PROPER_GRAMMEMES)):
-                token.pos = "ADJ"
+                (token.pos,) = allowed
             return
         if token.pos in allowed or len(allowed) != 1:
             return

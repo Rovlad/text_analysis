@@ -105,3 +105,8 @@ table.histogram tr:hover .bar { opacity: .85; }
 .top-col li .num { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 #token-more { margin-top: .75rem; }
+
+/* Stage 3: predication */
+h3.sub { font-size: .95rem; margin: 1rem 0 .4rem; }
+#predication-units tr.verb-free td { background: #fff7ed; }   /* a line or sentence without a finite verb */
+#predication-units tr.verb-free td:first-child { border-left: 3px solid var(--PRT); }

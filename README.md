@@ -19,8 +19,14 @@ Paste a text or upload a `.txt` file and get:
   feature; name variants («Иван Петров» / «Петров») are merged; adjectives at
   «он», «она», «они» and «который» are attributed to the noun the pronoun refers
   to (rule-based, switchable), other pronouns are listed separately;
-* **download** the entity/adjective table, the token table, the sentence and verse
-  line tables (CSV, UTF-8 with BOM) or the full JSON.
+* **Stage 3** – the predication profile («событийность»): how the text expresses
+  its predicates (finite verbs, infinitives, participles, gerunds, nominal predicates
+  «профессор был усталым» / «ночь тиха» / «я — один», bare nominatives «Ночь. Улица.
+  Фонарь.»), deverbal nouns («колыханье», «молчание»), finite verbs sorted into
+  action / state / perception by lemma, and, for verse, the lines without a finite
+  verb and the longest run of them (for prose, the sentences without one);
+* **download** the entity/adjective table, the token table, the sentence, verse line
+  and predication tables (CSV, UTF-8 with BOM) or the full JSON.
 
 ## Stack
 
@@ -94,7 +100,27 @@ optional `form` (`auto`, the default, `verse` or `prose`), and returns:
 (`{"id": 1, "stanza": 1, "text": "…", "start": 0, "stop": 28, "words": 4}`; a blank line
 starts a new stanza), every token carries the `line_id` of its line, and `stats.lines`
 / `stats.stanzas` count them; for prose `lines` is empty and `line_id` is `null`.
-Mentions and occurrences refer to sentences by `sent_id` and to the text by character
+`predication` (stage 3) has the shape
+
+```json
+{"words": 105,
+ "kinds": [{"kind": "finite", "label": "личный глагол", "count": 15, "share": 14.3}, "…"],
+ "nominalizations": 1, "nominalization_words": [{"word": "утомление", "count": 1}],
+ "densities": {"verb_density": 16.2, "finite_density": 14.3, "nonfinite_density": 1.9,
+               "nominal_predicate_density": 7.6, "nominalization_density": 1.0, "noun_adj_share": 50.5},
+ "verb_classes": [{"key": "action", "label": "действие", "count": 13, "share": 86.7,
+                   "words": [{"word": "плакать", "count": 3}]}, "…"],
+ "sentences": [{"id": 1, "words": 21, "finite": 2, "nonfinite": 1, "nominal": 0, "verb_free": false}],
+ "lines": ["… the same per verse line; empty for prose"],
+ "verb_free_sentences": 0, "verb_free_lines": 8, "verb_free_line_ratio": 40.0, "longest_verb_free_run": 3,
+ "mentions": [{"token_id": "1_1", "text": "Есть", "lemma": "быть", "kind": "finite", "verb_class": "state",
+               "sent_id": 1, "line_id": 1, "start": 0, "stop": 4}]}
+```
+
+`kinds` are `finite`, `infinitive`, `participle`, `gerund`, `nominal` (a word with a
+copula or a subject of its own, or a short-form root) and `nominative` (a noun root
+with neither); shares and densities are per 100 word tokens, `verb_classes` shares are
+per finite verb. Mentions and occurrences refer to sentences by `sent_id` and to the text by character
 offsets; a mention with `"via": "pronoun"` was attached through a pronoun, whose
 occurrence is listed with `"pronoun": true`. The JSON is compact UTF-8. Labels for tags are served with the page
 (`POS_LABELS` in `text_analysis/analyzer.py`).
@@ -142,6 +168,16 @@ tests/
   prose has long lines, and dialogue in short lines punctuates each of them, so all
   three stay prose. A poem whose every line ends in a period is the one case that
   needs the «Форма текста» control (API: `form=verse`); `form=prose` drops the lines.
+* Predication (stage 3) is grammar-only: a finite verb is a VERB/AUX that is not an
+  infinitive (a verb the dictionary correction retagged, «Чернеет» with adjective
+  features or «Войди» taken for a name, has no `VerbForm` and counts as finite);
+  a nominal predicate is a non-verb with a `cop` or subject dependant, or a short-form
+  root («Мне холодно»); a bare nominative is a noun root without either; a subject is
+  never a predicate. Verb classes come from two lemma lists (`STATE_VERBS`,
+  `PERCEPTION_VERBS` in `text_analysis/predication.py`), everything else is action.
+  Nominalisations are nouns in -ние/-нье/-тие/-тье of five letters or more minus a
+  short stop list; -ость/-ство are left out as quality nouns. Parser slips remain
+  («уходящие дали» is read as a verb), so treat the counts as an approximation.
 * Poetry and lyrics: a capital letter at the start of a verse line that does not
   begin a sentence («Спала зелёная вода, / Когда…») misleads the news-trained
   parser, so the analyser lowercases such letters before parsing. A word with a
