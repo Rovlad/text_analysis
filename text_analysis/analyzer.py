@@ -80,6 +80,34 @@ _CORRECTABLE = {"NOUN", "ADJ", "VERB", "PROPN"}
 # a number written in digits (1902, 3.14, 10:30, 1/2); "1902-го" or "XX" are not matched
 _DIGITS = re.compile(r"^\d+([.,:/]\d+)*$")
 _PARAGRAPH_BREAK = re.compile(r"\n[ \t\r]*\n")   # a blank line
+_LINE_WORD = re.compile(r"[А-ЯЁа-яёA-Za-z0-9]+")
+_LINE_TAIL_CHARS = '»")]\''   # closing quotes and brackets ignored when checking how a line ends
+
+TEXT_FORMS = ("auto", "verse", "prose")
+# verse detection thresholds: median words per line and share of lines that do not end a sentence
+VERSE_MAX_WORDS_PER_LINE = 9
+VERSE_MIN_OPEN_LINES = 0.4
+VERSE_MIN_LINES = 3
+
+
+def _ends_sentence(line: str) -> bool:
+    tail = line.rstrip().rstrip(_LINE_TAIL_CHARS)
+    return bool(tail) and tail[-1] in SENTENCE_END
+
+
+def detect_form(text: str) -> str:
+    """Tell verse from prose by layout alone: ``"verse"`` when the text has at
+    least three non-empty lines, the median line is short (≤ 9 words) and at
+    least 40 % of the lines do not end a sentence. Prose paragraphs end in
+    ``.!?…``; hard-wrapped prose has long lines; dialogue in short lines ends
+    each of them with punctuation. A poem whose every line ends in a period is
+    the one case that needs ``form="verse"`` to be forced."""
+    lines = [line for line in text.replace("\r", "").split("\n") if line.strip()]
+    if len(lines) < VERSE_MIN_LINES:
+        return "prose"
+    words = statistics.median(len(_LINE_WORD.findall(line)) for line in lines)
+    open_lines = sum(not _ends_sentence(line) for line in lines) / len(lines)
+    return "verse" if words <= VERSE_MAX_WORDS_PER_LINE and open_lines >= VERSE_MIN_OPEN_LINES else "prose"
 
 
 class ParagraphSegmenter(Segmenter):
@@ -113,6 +141,7 @@ class Token:
     head_id: str | None = None   # syntax head token id ("1_0" means root)
     rel: str | None = None       # UD dependency relation, e.g. amod, nsubj
     ner: str | None = None       # PER / LOC / ORG when inside a named-entity span
+    line_id: int | None = None   # verse line (see Line); None for prose
 
 
 @dataclass
@@ -120,6 +149,17 @@ class Sentence:
     id: int
     text: str
     start: int
+    stop: int
+    words: int = 0     # tokens that are not punctuation or symbols
+
+
+@dataclass
+class Line:
+    """A verse line. Only produced when the text's form is verse."""
+    id: int            # 1-based, counting non-empty lines only
+    stanza: int        # 1-based group of lines separated by blank lines
+    text: str
+    start: int         # character offsets into the original text (a trailing \r is excluded)
     stop: int
     words: int = 0     # tokens that are not punctuation or symbols
 
@@ -143,6 +183,8 @@ class Stats:
     pos_counts: list[dict[str, Any]]   # sorted by count desc
     top_words: list[dict[str, Any]] = field(default_factory=list)  # per word class, see _top_words
     sentence_lengths: dict[str, Any] = field(default_factory=dict)  # see _sentence_lengths
+    lines: int = 0     # verse lines and stanzas; 0 for prose
+    stanzas: int = 0
 
 
 _WORD_CLASS_FOR_POS = {
@@ -200,6 +242,8 @@ class AnalysisResult:
     spans: list[Span]
     stats: Stats
     entities: list[EntityAdjectives]   # adjectives grouped by person/object
+    form: str = "prose"                # "verse" or "prose" (detected or forced)
+    lines: list[Line] = field(default_factory=list)   # verse lines; empty for prose
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -221,15 +265,27 @@ class RussianAnalyzer:
         self.syntax_parser = NewsSyntaxParser(embedding)
         self.ner_tagger = NewsNERTagger(embedding)
 
-    def analyze(self, text: str, normalize_verse: bool = True, resolve_pronouns: bool = True) -> AnalysisResult:
+    def analyze(
+        self,
+        text: str,
+        normalize_verse: bool = True,
+        resolve_pronouns: bool = True,
+        form: str = "auto",
+    ) -> AnalysisResult:
         """Analyse ``text``.
 
         ``normalize_verse`` lowercases line-initial capitals that do not start a
         sentence (poetry and song lyrics), which otherwise mislead the
         news-trained parser. Offsets and reported token texts always refer to
         the original text. ``resolve_pronouns`` attributes adjectives of
-        "он"/"она"/"они"/"который" to the noun they refer to.
+        "он"/"она"/"они"/"который" to the noun they refer to. ``form`` is
+        ``"verse"``, ``"prose"`` or ``"auto"`` (see :func:`detect_form`); verse
+        gets :class:`Line` objects and a ``line_id`` on every token.
         """
+        if form not in TEXT_FORMS:
+            raise ValueError(f"form must be one of {TEXT_FORMS}, got {form!r}")
+        if form == "auto":
+            form = detect_form(text)
         source = self._normalize_verse_case(text) if normalize_verse else text
         doc = Doc(source)
         doc.segment(self.segmenter)
@@ -285,14 +341,50 @@ class RussianAnalyzer:
         words_per_sentence = Counter(t.sent_id for t in tokens if t.pos not in NON_WORD_POS)
         for sentence in sentences:
             sentence.words = words_per_sentence.get(sentence.id, 0)
+        lines = self._lines(text) if form == "verse" else []
+        if lines:
+            self._map_tokens_to_lines(tokens, lines)
+            words_per_line = Counter(t.line_id for t in tokens if t.pos not in NON_WORD_POS)
+            for line in lines:
+                line.words = words_per_line.get(line.id, 0)
         return AnalysisResult(
             text=text,
             sentences=sentences,
             tokens=tokens,
             spans=spans,
-            stats=self._stats(tokens, sentences),
+            stats=self._stats(tokens, sentences, lines),
             entities=collect_adjectives(tokens, spans, span_of, resolve_pronouns=resolve_pronouns),
+            form=form,
+            lines=lines,
         )
+
+    @staticmethod
+    def _lines(text: str) -> list[Line]:
+        """Non-empty source lines with absolute offsets; a blank line starts a new stanza."""
+        lines: list[Line] = []
+        stanza, pos, after_blank = 1, 0, False
+        for raw in text.split("\n"):
+            content = raw.rstrip("\r")
+            if content.strip():
+                if after_blank and lines:
+                    stanza += 1
+                after_blank = False
+                lines.append(Line(id=len(lines) + 1, stanza=stanza, text=content, start=pos, stop=pos + len(content)))
+            else:
+                after_blank = True
+            pos += len(raw) + 1
+        return lines
+
+    @staticmethod
+    def _map_tokens_to_lines(tokens: list[Token], lines: list[Line]) -> None:
+        """One forward pass: tokens and lines are both ordered by offset and a
+        token never crosses a line break."""
+        i = 0
+        for t in tokens:
+            while i < len(lines) and lines[i].stop <= t.start:
+                i += 1
+            if i < len(lines) and lines[i].start <= t.start:
+                t.line_id = lines[i].id
 
     def _normalize_verse_case(self, text: str) -> str:
         """Lowercase the first letter of a line when the previous non-empty line
@@ -308,8 +400,7 @@ class RussianAnalyzer:
             if m and not prev_ended_sentence and not self._is_proper_noun(m.group(2) + m.group(3)):
                 pos = m.end(1)
                 lines[i] = line[:pos] + line[pos].lower() + line[pos + 1:]
-            tail = line.rstrip().rstrip('»")]\'')
-            prev_ended_sentence = bool(tail) and tail[-1] in SENTENCE_END
+            prev_ended_sentence = _ends_sentence(line)
         return "\n".join(lines)
 
     def _is_proper_noun(self, word: str) -> bool:
@@ -384,7 +475,7 @@ class RussianAnalyzer:
         inflected = form.inflect({"Nom", "Sing", "Masc"})
         return inflected.word if inflected else lemma
 
-    def _stats(self, tokens: list[Token], sentences: list[Sentence]) -> Stats:
+    def _stats(self, tokens: list[Token], sentences: list[Sentence], lines: list[Line] = ()) -> Stats:
         counts = Counter(t.pos for t in tokens)
         word_tokens = [t for t in tokens if t.pos not in NON_WORD_POS]
         n_words = len(word_tokens)
@@ -409,6 +500,8 @@ class RussianAnalyzer:
             pos_counts=pos_counts,
             top_words=self._top_words(tokens),
             sentence_lengths=self._sentence_lengths(sentences),
+            lines=len(lines),
+            stanzas=max((line.stanza for line in lines), default=0),
         )
 
     @staticmethod

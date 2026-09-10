@@ -144,3 +144,60 @@ def test_pronominal_adjectives_not_in_top_list():
     assert top["adjective"] in (["тёмный"], ["темный"])
     # the tag itself is left alone: "сам" still counts as an adjective in the POS statistics
     assert {t.pos for t in result.tokens if t.text == "сам"} == {"ADJ"}
+
+
+# --- verse lines and the verse/prose detector ---------------------------------
+
+VERSE_TEXT = (
+    "Ночь, улица, фонарь, аптека,\n"
+    "Бессмысленный и тусклый свет.\n"
+    "\n"
+    "Живи ещё хоть четверть века —\n"
+    "Всё будет так. Исхода нет."
+)
+
+
+def test_detect_form():
+    from text_analysis import detect_form
+    from tests.test_adjectives import TEXT as PROSE, VERSE
+    assert detect_form(VERSE) == "verse"
+    assert detect_form(PROSE) == "prose"
+    # hard-wrapped prose keeps long lines that mostly do not end a sentence: still prose
+    import textwrap
+    assert detect_form("\n".join(textwrap.wrap(PROSE.replace("\n", " "), 70))) == "prose"
+    assert detect_form("Ночь, улица,\nфонарь, аптека") == "prose"   # too short to tell
+    assert detect_form("— Да.\n— Нет.\n— Почему?\n— Не знаю.") == "prose"   # short lines, but punctuated
+
+
+def test_verse_lines_and_stanzas():
+    result = get_analyzer().analyze(VERSE_TEXT)
+    assert result.form == "verse"
+    assert [(l.id, l.stanza, l.text) for l in result.lines] == [
+        (1, 1, "Ночь, улица, фонарь, аптека,"), (2, 1, "Бессмысленный и тусклый свет."),
+        (3, 2, "Живи ещё хоть четверть века —"), (4, 2, "Всё будет так. Исхода нет."),
+    ]
+    assert all(VERSE_TEXT[l.start:l.stop] == l.text for l in result.lines)
+    assert [l.words for l in result.lines] == [4, 4, 5, 5]
+    assert (result.stats.lines, result.stats.stanzas) == (4, 2)
+    # every token belongs to the line that contains its offsets; a sentence may span lines
+    lines = {l.id: l for l in result.lines}
+    assert all(t.line_id and lines[t.line_id].start <= t.start < lines[t.line_id].stop for t in result.tokens)
+    assert {t.sent_id for t in result.tokens if t.line_id == 1} == {t.sent_id for t in result.tokens if t.line_id == 2}
+
+
+def test_verse_lines_with_crlf():
+    result = get_analyzer().analyze(VERSE_TEXT.replace("\n", "\r\n"))
+    assert [l.text for l in result.lines] == [l.text for l in get_analyzer().analyze(VERSE_TEXT).lines]
+    assert all(not l.text.endswith("\r") for l in result.lines)
+    assert all(t.line_id for t in result.tokens)
+
+
+def test_form_can_be_forced():
+    prose = get_analyzer().analyze(TEXT)
+    assert prose.form == "prose" and prose.lines == [] and prose.stats.lines == 0
+    assert all(t.line_id is None for t in prose.tokens)
+    forced = get_analyzer().analyze(TEXT, form="verse")
+    assert forced.form == "verse" and len(forced.lines) == 1 and forced.lines[0].words == prose.stats.word_tokens
+    assert get_analyzer().analyze(VERSE_TEXT, form="prose").lines == []
+    with pytest.raises(ValueError):
+        get_analyzer().analyze(TEXT, form="poem")

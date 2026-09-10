@@ -5,7 +5,10 @@ Paste a text or upload a `.txt` file and get:
 * **Stage 1** – a part-of-speech tag for every word plus summary statistics
   (how many nouns, verbs, adjectives, … the text contains), and the length of
   every sentence in words with its distribution (min, max, mean, median and a
-  histogram); punctuation and symbols are tokens but never words;
+  histogram); punctuation and symbols are tokens but never words. Verse is told
+  from prose by its layout (short lines that mostly do not end a sentence; can be
+  forced), and verse gets numbered lines and stanzas, with a line number on every
+  word;
 * the ten most frequent nouns, verbs, adjectives, adverbs, participles and
   gerunds (причастия, деепричастия), counted by lemma;
 * **Stage 2** – for every person or object mentioned, the adjectives that
@@ -16,8 +19,8 @@ Paste a text or upload a `.txt` file and get:
   feature; name variants («Иван Петров» / «Петров») are merged; adjectives at
   «он», «она», «они» and «который» are attributed to the noun the pronoun refers
   to (rule-based, switchable), other pronouns are listed separately;
-* **download** the entity/adjective table, the token table (CSV, UTF-8 with BOM)
-  or the full JSON.
+* **download** the entity/adjective table, the token table, the sentence and verse
+  line tables (CSV, UTF-8 with BOM) or the full JSON.
 
 ## Stack
 
@@ -51,13 +54,16 @@ change run `evaluate.py --update-baseline`.
 
 `POST /api/analyze` accepts either `multipart/form-data` (`text` field or a `file`
 upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}`, plus an optional
-`resolve_pronouns` flag (`0`/`false` switches pronoun coreference off), and returns:
+`resolve_pronouns` flag (`0`/`false` switches pronoun coreference off) and an
+optional `form` (`auto`, the default, `verse` or `prose`), and returns:
 
 ```json
 {
   "text": "…",
+  "form": "prose",
   "sentences": [{"id": 1, "text": "…", "start": 0, "stop": 45, "words": 8}],
-  "tokens": [{"id": "1_1", "sent_id": 1, "text": "Старый", "start": 0, "stop": 6,
+  "lines": [],
+  "tokens": [{"id": "1_1", "sent_id": 1, "line_id": null, "text": "Старый", "start": 0, "stop": 6,
               "pos": "ADJ", "ud_pos": "ADJ", "lemma": "старый",
               "feats": {"Case": "Nom", "Gender": "Masc", "Number": "Sing"},
               "head_id": "1_2", "rel": "amod"}],
@@ -69,7 +75,8 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}`, plus an optional
             "sentence_lengths": {"count": 2, "min": 8, "max": 10, "mean": 9.0, "median": 9.0,
                                  "lengths": [{"words": 8, "count": 1}, {"words": 10, "count": 1}],
                                  "histogram": [{"from": 1, "to": 5, "label": "1–5", "count": 0, "share": 0.0},
-                                               {"from": 6, "to": 10, "label": "6–10", "count": 2, "share": 100.0}]}},
+                                               {"from": 6, "to": 10, "label": "6–10", "count": 2, "share": 100.0}]},
+            "lines": 0, "stanzas": 0},
   "entities": [{"key": "профессор", "label": "профессор", "kind": "person", "kind_label": "лицо",
                 "ner": null, "mentions": 2, "adjective_count": 2,
                 "pronoun_mentions": 1,
@@ -83,6 +90,10 @@ upload, UTF-8 or Windows-1251) or JSON `{"text": "..."}`, plus an optional
 }
 ```
 
+`form` is `"verse"` or `"prose"`. For verse, `lines` lists every non-empty source line
+(`{"id": 1, "stanza": 1, "text": "…", "start": 0, "stop": 28, "words": 4}`; a blank line
+starts a new stanza), every token carries the `line_id` of its line, and `stats.lines`
+/ `stats.stanzas` count them; for prose `lines` is empty and `line_id` is `null`.
 Mentions and occurrences refer to sentences by `sent_id` and to the text by character
 offsets; a mention with `"via": "pronoun"` was attached through a pronoun, whose
 occurrence is listed with `"pronoun": true`. The JSON is compact UTF-8. Labels for tags are served with the page
@@ -124,6 +135,13 @@ tests/
   wins, which is the main known source of errors; the «Учитывать местоимения»
   checkbox (API: `resolve_pronouns=0`) switches resolution off. Words such as
   «сам», «такой», «весь» are never reported as adjectives.
+* Verse or prose is decided by layout alone (`detect_form`): a text is verse when it
+  has at least three non-empty lines, the median line has at most nine words and at
+  least 40 % of the lines do not end in `.!?…` (closing quotes and brackets are
+  ignored). Prose paragraphs end their lines with sentence punctuation, hard-wrapped
+  prose has long lines, and dialogue in short lines punctuates each of them, so all
+  three stay prose. A poem whose every line ends in a period is the one case that
+  needs the «Форма текста» control (API: `form=verse`); `form=prose` drops the lines.
 * Poetry and lyrics: a capital letter at the start of a verse line that does not
   begin a sentence («Спала зелёная вода, / Когда…») misleads the news-trained
   parser, so the analyser lowercases such letters before parsing. A word with a

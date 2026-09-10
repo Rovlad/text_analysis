@@ -5,7 +5,7 @@ import os
 
 from flask import Flask, jsonify, render_template, request
 
-from text_analysis import POS_LABELS, get_analyzer
+from text_analysis import POS_LABELS, TEXT_FORMS, get_analyzer
 
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB of plain text is ~1M characters
 MAX_TEXT_CHARS = 500_000
@@ -47,6 +47,14 @@ def _flag(name: str, default: bool = True) -> bool:
     return str(value).strip().lower() not in ("0", "false", "no", "off", "")
 
 
+def _option(name: str, default: str) -> str:
+    """A string option from the form or the JSON body."""
+    value = request.form.get(name)
+    if value is None:
+        value = (request.get_json(silent=True) or {}).get(name)
+    return default if value is None else str(value).strip().lower()
+
+
 @app.get("/")
 def index():
     return render_template("index.html", pos_labels=POS_LABELS)
@@ -65,7 +73,11 @@ def analyze():
     if len(text) > MAX_TEXT_CHARS:
         return jsonify(error=f"Текст слишком длинный (максимум {MAX_TEXT_CHARS} символов)."), 400
 
-    result = get_analyzer().analyze(text, resolve_pronouns=_flag("resolve_pronouns"))
+    form = _option("form", "auto")
+    if form not in TEXT_FORMS:
+        return jsonify(error="Форма текста должна быть auto, verse или prose."), 400
+
+    result = get_analyzer().analyze(text, resolve_pronouns=_flag("resolve_pronouns"), form=form)
     return jsonify(result.to_dict())
 
 

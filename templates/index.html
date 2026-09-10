@@ -18,6 +18,14 @@
           <input type="file" id="file" name="file" accept=".txt,text/plain">
           <span id="file-name">Загрузить .txt</span>
         </label>
+        <label class="toggle" title="Стихи получают нумерацию строк и строф; «авто» определяет форму по разметке строк">
+          Форма текста
+          <select id="text-form" name="form">
+            <option value="auto">авто</option>
+            <option value="verse">стихи</option>
+            <option value="prose">проза</option>
+          </select>
+        </label>
         <button type="submit" id="submit">Анализировать</button>
         <button type="button" id="example" class="secondary">Пример</button>
         <span id="status"></span>
@@ -33,6 +41,7 @@
         <button type="button" data-export="entities-summary" title="Одна строка на сущность со всеми её прилагательными">entities-summary.csv</button>
         <button type="button" data-export="tokens" title="Все слова с леммой, частью речи, признаками и синтаксической связью">tokens.csv</button>
         <button type="button" data-export="sentences" title="Предложения с числом слов и границами в тексте">sentences.csv</button>
+        <button type="button" data-export="lines" title="Стихотворные строки с номером строфы, числом слов и границами в тексте (только для стихов)">lines.csv</button>
         <button type="button" data-export="json" title="Полный ответ /api/analyze">analysis.json</button>
       </div>
       <details class="panel" data-panel="pos">
@@ -104,7 +113,7 @@
         </div>
         <div class="panel-body">
         <table id="token-table">
-          <thead><tr><th>#</th><th>Слово</th><th>Лемма</th><th>Часть речи</th><th>Признаки</th></tr></thead>
+          <thead><tr><th>#</th><th class="line-col">Строка</th><th>Слово</th><th>Лемма</th><th>Часть речи</th><th>Признаки</th></tr></thead>
           <tbody></tbody>
         </table>
         <button type="button" id="token-more" class="secondary" hidden>Показать ещё</button>
@@ -164,11 +173,14 @@
         d.entities.map(e => [e.label, e.kind_label, e.ner, e.mentions, e.pronoun_mentions, e.adjective_count,
           e.adjectives.map(g => g.lemma + (g.count > 1 ? ' ×' + g.count : '')).join('; ')])), 'text/csv'),
       tokens: d => download('tokens.csv', csv(
-        ['id', 'Предложение', 'Слово', 'Лемма', 'Часть речи', 'Тег UD', 'Признаки', 'Вершина', 'Связь', 'NER'],
-        d.tokens.map(t => [t.id, t.sent_id, t.text, t.lemma, t.pos, t.ud_pos, feats(t), t.head_id, t.rel, t.ner])), 'text/csv'),
+        ['id', 'Предложение', 'Строка', 'Слово', 'Лемма', 'Часть речи', 'Тег UD', 'Признаки', 'Вершина', 'Связь', 'NER'],
+        d.tokens.map(t => [t.id, t.sent_id, t.line_id, t.text, t.lemma, t.pos, t.ud_pos, feats(t), t.head_id, t.rel, t.ner])), 'text/csv'),
       sentences: d => download('sentences.csv', csv(
         ['id', 'Слов', 'Начало', 'Конец', 'Текст'],
         d.sentences.map(se => [se.id, se.words, se.start, se.stop, se.text])), 'text/csv'),
+      lines: d => download('lines.csv', csv(
+        ['id', 'Строфа', 'Слов', 'Начало', 'Конец', 'Текст'],
+        d.lines.map(l => [l.id, l.stanza, l.words, l.start, l.stop, l.text])), 'text/csv'),
       json: d => download('analysis.json', JSON.stringify(d), 'application/json'),
     };
     document.getElementById('export').addEventListener('click', (e) => {
@@ -213,6 +225,12 @@
       if (!results.hidden) form.requestSubmit();
     });
 
+    const formSelect = document.getElementById('text-form');
+    try { formSelect.value = localStorage.getItem('text-form') || 'auto'; } catch (_) {}
+    formSelect.addEventListener('change', () => {
+      try { localStorage.setItem('text-form', formSelect.value); } catch (_) {}
+    });
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       statusEl.textContent = 'Анализ…';
@@ -248,8 +266,12 @@
       document.getElementById('summary').replaceChildren(
         stat('Предложений', s.sentences), stat('Токенов', s.total_tokens),
         stat('Слов', s.word_tokens), stat('Уникальных лемм', s.unique_lemmas),
-        stat('Слов в предложении', s.sentence_lengths.count ? s.sentence_lengths.mean : '—'));
+        stat('Слов в предложении', s.sentence_lengths.count ? s.sentence_lengths.mean : '—'),
+        stat('Форма', data.form === 'verse' ? 'стихи' : 'проза'),
+        ...(data.form === 'verse' ? [stat('Строк', s.lines), stat('Строф', s.stanzas)] : []));
       renderLengths(s.sentence_lengths);
+      document.querySelector('button[data-export="lines"]').disabled = data.form !== 'verse';
+      document.getElementById('token-table').classList.toggle('verse', data.form === 'verse');
 
       const posBody = document.querySelector('#pos-table tbody');
       posBody.replaceChildren(...s.pos_counts.map(p => el('tr', {},
@@ -287,6 +309,7 @@
       function row(t, i) {
         return el('tr', {},
           el('td', { class: 'num' }, String(i + 1)),
+          el('td', { class: 'num line-col' }, t.line_id == null ? '' : String(t.line_id)),
           el('td', {}, t.text),
           el('td', {}, t.lemma || ''),
           el('td', {}, el('span', { class: 'pos pos-' + t.pos }, posLabel(t.pos))),
@@ -351,13 +374,28 @@
     // line becomes a block, which lets the browser skip laying out lines that are off screen.
     const taggedView = lazyPanel('tagged', (data) => {
       const box = document.getElementById('tagged');
+      box.classList.toggle('verse', data.form === 'verse');
       const frag = document.createDocumentFragment();
-      let line = el('div', { class: 'line' });
+      // For verse, number the lines and mark stanza starts; lines are keyed by their start offset.
+      const lineAt = new Map(data.lines.map(l => [l.start, l]));
+      let stanza = 0;
+      const newLine = (start) => {
+        const info = lineAt.get(start);
+        const attrs = { class: 'line' };
+        if (info) {
+          attrs['data-n'] = info.id;
+          if (info.stanza !== stanza) { attrs.class += ' stanza-start'; stanza = info.stanza; }
+        }
+        return el('div', attrs);
+      };
+      let offset = 0;
+      let line = newLine(0);
       const addText = (text) => {
-        const parts = text.replace(/\r/g, '').split('\n');
+        const parts = text.split('\n');
         parts.forEach((part, i) => {
-          if (i > 0) { frag.append(line); line = el('div', { class: 'line' }); }
-          if (part) line.append(part);
+          if (i > 0) { frag.append(line); line = newLine(offset); }
+          if (part) line.append(part.replace(/\r/g, ''));
+          offset += part.length + (i < parts.length - 1 ? 1 : 0);
         });
       };
       let cursor = 0;
@@ -367,6 +405,7 @@
         line.append(el('span', { class: 'tok pos-' + t.pos, 'data-pos': t.pos,
           title: `${posLabel(t.pos)}${t.lemma ? ' · лемма: ' + t.lemma : ''}${feats ? ' · ' + feats : ''}` }, t.text));
         cursor = t.stop;
+        offset = cursor;
       }
       if (cursor < data.text.length) addText(data.text.slice(cursor));
       frag.append(line);

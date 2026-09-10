@@ -44,6 +44,10 @@ Post-processing that corrects the news-trained tagger lives here and is worth kn
 - derived tags `PRT` (participle) and `CONV` (gerund) that UD folds into VERB/ADJ; the tagger's tag is kept in `ud_pos`;
 - adjectival participles get a masculine-nominative lemma («потрёпанный») instead of the infinitive.
 
+Verse is told from prose by layout (`detect_form`: ≥ 3 non-empty lines, median ≤ 9 words per line, ≥ 40 % of
+lines not ending a sentence; `analyze(form=...)` forces it). For verse, `Line` objects (1-based `id`, `stanza`,
+offsets, `words`) are first-class and every token carries a `line_id`; prose gets no lines and `line_id=None`.
+
 Token `id`s are Natasha's `"<sent>_<index>"` strings; `head_id`/`rel` give the dependency tree; every token and span
 carries character offsets into the *original* text, and the frontend relies on that for highlighting.
 

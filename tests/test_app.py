@@ -56,3 +56,13 @@ def test_resolve_pronouns_flag(client):
     assert "он" in {e["key"] for e in off["entities"]}
     off_json = client.post("/api/analyze", json={"text": text, "resolve_pronouns": False}).get_json()
     assert "он" in {e["key"] for e in off_json["entities"]}
+
+
+def test_form_option(client):
+    verse = "Ночь, улица, фонарь, аптека,\nБессмысленный и тусклый свет.\nЖиви ещё хоть четверть века —\nВсё будет так."
+    auto = client.post("/api/analyze", data={"text": verse}).get_json()
+    assert auto["form"] == "verse" and [l["id"] for l in auto["lines"]] == [1, 2, 3, 4]
+    assert auto["tokens"][0]["line_id"] == 1 and auto["stats"]["lines"] == 4
+    prose = client.post("/api/analyze", json={"text": verse, "form": "prose"}).get_json()
+    assert prose["form"] == "prose" and prose["lines"] == [] and prose["tokens"][0]["line_id"] is None
+    assert client.post("/api/analyze", data={"text": verse, "form": "poem"}).status_code == 400

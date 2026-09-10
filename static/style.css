@@ -32,6 +32,13 @@ td.feats { color: var(--muted); font-size: .85rem; }
 #tagged { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1rem; line-height: 2.1; }
 #tagged .line { white-space: pre-wrap; content-visibility: auto; contain-intrinsic-size: auto 2.1em; }
 #tagged .line:empty::before { content: "\200b"; }
+/* Verse: line numbers in a gutter, a gap before each stanza */
+#tagged.verse { padding-left: 3.5rem; }
+#tagged.verse .line[data-n] { position: relative; }
+#tagged.verse .line[data-n]::before { content: attr(data-n); position: absolute; left: -3rem; width: 2.25rem; text-align: right; color: var(--muted); font-size: .75em; font-variant-numeric: tabular-nums; user-select: none; }
+#tagged.verse .line.stanza-start:not(:first-child) { margin-top: .6rem; }
+#token-table .line-col { display: none; }
+#token-table.verse .line-col { display: table-cell; }
 .tok { padding: .1rem .25rem; border-radius: 4px; cursor: help; }
 .tok::after { content: attr(data-pos); font-size: .6em; color: var(--muted); margin-left: .15em; vertical-align: sub; }
 .tok.pos-PUNCT::after { content: none; }
@@ -62,6 +69,8 @@ button.secondary { background: #fff; color: var(--accent); border: 1px solid var
 .chip-via { background: #fff; border: 1px dashed #d4a017; }   /* attributed through a pronoun */
 .chips .via { flex-basis: 100%; }
 .toggle { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
+.toggle select { padding: .3rem .5rem; font: inherit; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+#export button:disabled { cursor: default; }
 .mentions { list-style: none; margin: 0; padding: .25rem .9rem .75rem; border-top: 1px solid var(--border); }
 .mentions li { display: grid; grid-template-columns: minmax(8rem, auto) 1fr; gap: .6rem; align-items: baseline; padding: .3rem 0; }
 .mentions .chips { flex-basis: auto; }
