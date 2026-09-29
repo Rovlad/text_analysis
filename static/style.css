@@ -110,3 +110,11 @@ table.histogram tr:hover .bar { opacity: .85; }
 h3.sub { font-size: .95rem; margin: 1rem 0 .4rem; }
 #predication-units tr.verb-free td { background: #fff7ed; }   /* a line or sentence without a finite verb */
 #predication-units tr.verb-free td:first-child { border-left: 3px solid var(--PRT); }
+
+/* About page */
+.nav { margin-bottom: 1rem; font-size: .9rem; }
+a { color: var(--accent); }
+main.about h2 { margin-top: 1.75rem; }
+main.about ul, main.about ol { padding-left: 1.4rem; }
+main.about li { margin: .35rem 0; }
+main.about li b { font-weight: 600; }

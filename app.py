@@ -60,6 +60,11 @@ def index():
     return render_template("index.html", pos_labels=POS_LABELS)
 
 
+@app.get("/about")
+def about():
+    return render_template("about.html")
+
+
 @app.post("/api/analyze")
 def analyze():
     try:

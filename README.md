@@ -140,6 +140,7 @@ text_analysis/          analysis library (framework-independent)
   analyzer.py           Natasha pipeline, Token/Span/Stats dataclasses
   adjectives.py         stage 2: adjective -> noun linking over the dependency tree
 templates/index.html    UI
+templates/about.html    «О программе»: what the app does, served at /about
 static/style.css
 tests/
 ```

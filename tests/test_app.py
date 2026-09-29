@@ -12,7 +12,15 @@ def client():
 
 
 def test_index(client):
-    assert client.get("/").status_code == 200
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert "/about" in resp.get_data(as_text=True)
+
+
+def test_about(client):
+    resp = client.get("/about")
+    assert resp.status_code == 200
+    assert "Событийность" in resp.get_data(as_text=True)
 
 
 def test_analyze_text(client):
