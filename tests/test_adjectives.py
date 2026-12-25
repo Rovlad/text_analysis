@@ -185,7 +185,7 @@ def test_dictionary_pos_correction():
         ("Усталый", "PROPN", "ADJ"), ("Петров", "PROPN", "PROPN"), ("Иван", "PROPN", "PROPN"),
         ("Толстой", "PROPN", "PROPN"), ("Москва", "PROPN", "PROPN"),
     ]:
-        token = SimpleNamespace(text=word, pos=tagged)
+        token = SimpleNamespace(text=word, pos=tagged, feats={})
         analyzer._fix_pos_from_dictionary(token)
         assert token.pos == expected, word
     # a whole named-entity span is never retagged, whatever the dictionary says
@@ -403,3 +403,31 @@ def test_ner_span_across_a_heading_is_clipped():
     assert "\n" not in prof.label and prof.label.lower() == "профессор"
     assert adjectives(prof) == {"старый": 1, "усталый": 1}
     assert [(o.text, o.pronoun) for o in prof.occurrences] == [("профессор", False), ("Он", True)]
+
+
+def links(text, **kw):
+    return {(m.text, m.target_text, m.relation)
+            for e in get_analyzer().analyze(text, **kw).entities for g in e.adjectives for m in g.mentions}
+
+
+def test_participles_describe_nouns():
+    assert ("Забытый", "колос", "attributive") in links(
+        "Как там качается в листве\nЗабытый, блеклый, мертвый колос…", form="verse")
+    assert ("привязанное", "ведро", "attributive") in links("Ей вторило ведро, привязанное к задку.")
+    assert ("открыто", "окно", "predicative") in {(a, t.lower(), r) for a, t, r in links("Окно было открыто.")}
+
+
+def test_nearby_noun_when_the_parse_fails():
+    """Verse word order: the parser attaches these adjectives to a verb or to nothing."""
+    assert {("неровной", "стезей", "attributive"), ("скользкою", "стезей", "attributive")} <= links(
+        "Ловя мгновенья сумрачной печали,\nМы шли неровной, скользкою стезей.")
+    assert ("бездонны", "Глаза", "predicative") in links("Глаза бездонны, как стекло.")
+
+
+def test_first_person_pronoun_is_a_target():
+    assert ("влюблен", "Я", "predicative") in links("Я влюблен.")
+
+
+def test_full_form_predicate_must_be_nominative_or_instrumental():
+    text = "Не ты ли в дальнюю страну,\nВ страну неведомую ныне,\nВведешь меня – я вдаль взгляну"
+    assert not any(target == "ты" for _, target, _ in links(text))

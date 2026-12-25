@@ -56,6 +56,19 @@ key, sentence number; optional `entities` expectations). `tests/test_gold.py`
 fails when the total F1 drops below `tests/gold/baseline.json`; after an accepted
 change run `evaluate.py --update-baseline`.
 
+`tests/gold/corpus/` holds real texts (26 poems by Blok, three prose passages) annotated
+by hand for adjective links and finite verbs, and gated the same way. `evaluate.py
+--details` lists every error. Rules are tuned on `*_dev.json`; `*_test.json` is only for
+checking them. Current scores (precision / recall):
+
+| | adjective links | finite verbs |
+|---|---|---|
+| `blok_dev` (18 poems) | 0.91 / 0.85 | 0.99 / 0.98 |
+| `blok_test` (8 poems) | 0.90 / 0.84 | 1.00 / 0.93 |
+| `prose_test` (3 passages) | 0.93 / 0.87 | 0.96 / 1.00 |
+
+Nominal predicates, pronoun resolution and verb classes are not measured there.
+
 ## API
 
 `POST /api/analyze` accepts either `multipart/form-data` (`text` field or a `file`
@@ -139,6 +152,8 @@ app.py                  Flask routes
 text_analysis/          analysis library (framework-independent)
   analyzer.py           Natasha pipeline, Token/Span/Stats dataclasses
   adjectives.py         stage 2: adjective -> noun linking over the dependency tree
+  predication.py        stage 3: predicate types, verb classes, verb-free lines
+evaluate.py             accuracy on the annotated texts in tests/gold/
 templates/index.html    UI
 templates/about.html    «О программе»: what the app does, served at /about
 static/style.css
@@ -201,6 +216,14 @@ tests/
   retagged; and a capitalised word next to a name that the tagger took for part
   of it («Усталый Петров») becomes an adjective when the dictionary knows it only
   as one.
+* Verb forms are checked against the dictionary: when it allows only one, it overrides
+  the tagger («дрожа» is a gerund, «потревожу» is finite, «бы» and «угрюмо» are not
+  verbs). A noun tagged as a particle or adverb («тени», «сумерки») is corrected too.
+* When the parse gives an adjective no noun, or one it cannot agree with, the nearest
+  agreeing noun is used: up to five tokens away with only modifiers in between
+  («неровной, скользкою стезей»), or for a short form the nearest nominative within four
+  («Глаза бездонны»). Agreement is checked on all dictionary readings of both words,
+  because the tagger's case and number are often wrong on verse.
 * Name merging: a name whose words are all contained in exactly one longer name
   («Петров» → «Иван Петров») is grouped with it, whatever entity type the tagger
   gave that particular mention; adjectives the tagger swallowed into a name
@@ -211,5 +234,6 @@ tests/
 * A substantivised adjective used as a noun («старый больной») can be the target
   of an adjective; numbers the tagger labels as adjectives («Глава 1») are ignored.
 * Entity cards and their adjectives are listed alphabetically.
-* Participles used as adjectives («потрёпанную книгу») are reported in their
+* Participles count as descriptions wherever they modify a noun or are predicated of it
+  («забытый колос», «ведро, привязанное к задку», «окно было открыто»), and are reported in their
   masculine nominative form («потрёпанный») rather than the verb infinitive.

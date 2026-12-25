@@ -44,6 +44,9 @@ Post-processing that corrects the news-trained tagger lives here and is worth kn
   retagged; a PROPN known only as an adjective («Усталый Петров») or only as a verb («Войди на закате») becomes
   ADJ/VERB unless it is a whole NER span;
 - derived tags `PRT` (participle) and `CONV` (gerund) that UD folds into VERB/ADJ; the tagger's tag is kept in `ud_pos`;
+- dictionary verb-form correction (`_fix_verb_form`): when every verbal reading has one form, it overrides the tagger's
+  («дрожа» → gerund, «потревожу» → finite); a "verb" with no verbal reading («бы», «угрюмо») is retagged, as is a
+  function-word tag on a dictionary-only noun. `_take_reading` sets features along with the tag; never change `pos` alone;
 - adjectival participles get a masculine-nominative lemma («потрёпанный») instead of the infinitive.
 
 Verse is told from prose by layout (`detect_form`: ≥ 3 non-empty lines, median ≤ 9 words per line, ≥ 40 % of
@@ -60,7 +63,9 @@ gender/number agreement, scored by recency, subjecthood, kind), and resolves eac
 ever `attributive` or `predicative`: amod (also reached through `conj` chains, and onto a substantivised adjective) is
 attributive; an adjective with its own subject (checked *before* following `conj`), a coordinated predicate borrowing
 the first conjunct's subject, and an xcomp resolved to its object/subject controller («считал книгу важной») are all
-predicative; `_displaced` and `_postposed` are attributive fallbacks for parser slips on verse. Inferred links
+predicative; `_displaced` and `_postposed` are attributive fallbacks for parser slips on verse, and `_nearby` is the last resort that
+ignores the parse and takes the closest agreeing noun. `compatible()` checks agreement over all dictionary `readings`
+(passed in by the analyzer as a callable) and falls back to tagger features. Participles (PRT) are handled like adjectives. Inferred links
 (predicative, fallbacks) require gender/number agreement via `agrees()` so adverbs mis-tagged as short adjectives are
 not attached. Name handling: `map_tokens_to_spans` is the single linear token→span pass shared with the analyzer;
 `_trim_name` drops adjectives NER swallowed at a span's edge; person-like spans (PER, or animate PROPNs whatever the
@@ -79,7 +84,9 @@ Densities are per 100 word tokens and keep the names of the Balmont corpus study
 
 **Quality gate**: `tests/gold/*.json` are annotated texts; `tests/test_gold.py` fails if `evaluate.py`'s total link
 F1 drops below `tests/gold/baseline.json`. When a rule change is a deliberate improvement, add or fix gold links,
-then run `evaluate.py --update-baseline` and commit the baseline with the change.
+then run `evaluate.py --update-baseline` and commit the baseline with the change. `tests/gold/corpus/` holds real
+poems and prose annotated by surface form for links and finite verbs, gated per file and task; tune only on
+`*_dev.json`, never on `*_test.json`, and use `evaluate.py --details` to see the errors.
 
 **`templates/index.html`** — the whole frontend: vanilla JS that POSTs the form to `/api/analyze` and renders
 collapsible, lazily built panels (token table with search/POS filter and paged rendering for long texts, frequency
@@ -119,7 +126,8 @@ stretches where consecutive verb-free lines add no new noun/adjective lemmas («
 действия» (a finite action verb after ≥ N verb-free lines), report how often the mode changes (alternation
 предмет → состояние → восприятие → действие). Markers go on the mode strip from option A.
 
-**Option D — quality gate for stage 3.** Extend the gold format with an optional `lines: [{line, mode, finite,
+**Option D — quality gate for stage 3.** (Finite verbs are done, see `tests/gold/corpus/`; nominal predicates and
+modes are not, and roughly 40 % of reported nominal predicates looked wrong in a hand check.) Extend the gold format with an optional `lines: [{line, mode, finite,
 nominal}]` block and give `evaluate.py` a second task (`--task predication`) with its own baseline key; start with
 the poems the study hand-counted (Fet «Шёпот, робкое дыханье» 0 finite verbs, Balmont «Безглагольность» 14, Blok
 «Ночь, улица, фонарь, аптека» 5, Khlebnikov «Заклятие смехом» 10).

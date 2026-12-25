@@ -26,7 +26,9 @@ from natasha import (
 from natasha.segment import Segmenter, Sent
 from razdel import sentenize
 
-from .adjectives import NON_DESCRIPTIVE, EntityAdjectives, collect_adjectives, map_tokens_to_spans, sort_key
+from .adjectives import (
+    NON_DESCRIPTIVE, EntityAdjectives, Reading, collect_adjectives, map_tokens_to_spans, sort_key,
+)
 from .predication import Predication, collect_predication
 
 # Universal Dependencies POS tags emitted by slovnet, plus two derived tags for the
@@ -77,6 +79,10 @@ _UD_FOR_OC = {
     "VERB": {"VERB"}, "INFN": {"VERB"}, "GRND": {"VERB"},
     "PRTF": {"ADJ", "VERB"}, "PRTS": {"ADJ", "VERB"},   # participles go either way
 }
+# OpenCorpora verbal parts of speech and the UD VerbForm each stands for
+_VERB_FORMS = {"VERB": "Fin", "INFN": "Inf", "GRND": "Conv", "PRTF": "Part", "PRTS": "Part"}
+# tags for words with little content that sometimes hide a noun ("тени", "сумерки")
+_FUNCTION_POS = {"ADV", "PART", "ADP", "CCONJ", "SCONJ", "X"}
 _CORRECTABLE = {"NOUN", "ADJ", "VERB", "PROPN"}
 # a number written in digits (1902, 3.14, 10:30, 1/2); "1902-го" or "XX" are not matched
 _DIGITS = re.compile(r"^\d+([.,:/]\d+)*$")
@@ -300,6 +306,7 @@ class RussianAnalyzer:
             if _DIGITS.match(token.text):
                 token.pos = "NUM"   # the news-trained tagger reads "1902" (as in "в 1902 году") as an ordinal ADJ
             self._fix_pos_from_dictionary(token, is_name=(token.start, token.stop) in whole_spans)
+            self._fix_verb_form(token)
             token.lemmatize(self.morph_vocab)
             derived = self._derived_pos(token)
             if derived:
@@ -355,7 +362,9 @@ class RussianAnalyzer:
             tokens=tokens,
             spans=spans,
             stats=self._stats(tokens, sentences, lines),
-            entities=collect_adjectives(tokens, spans, span_of, resolve_pronouns=resolve_pronouns),
+            entities=collect_adjectives(
+                tokens, spans, span_of, resolve_pronouns=resolve_pronouns, readings=self._readings,
+            ),
             form=form,
             lines=lines,
             predication=collect_predication(tokens, sentences, lines),
@@ -438,14 +447,61 @@ class RussianAnalyzer:
             if tags is None:
                 return  # a reading outside NOUN/ADJ/VERB: not our call
             allowed |= tags
-        if token.pos == "PROPN":
+        if token.pos == "PROPN":   # features are kept: a name's case is usually right
             if (allowed in ({"ADJ"}, {"VERB"}) and not is_name
                     and not any(g in str(f.tag) for f in forms for g in _PROPER_GRAMMEMES)):
                 (token.pos,) = allowed
             return
         if token.pos in allowed or len(allowed) != 1:
             return
-        (token.pos,) = allowed
+        self._take_reading(token, forms)
+
+    def _fix_verb_form(self, token) -> None:
+        """Correct the verb form the tagger guessed when the dictionary leaves no
+        choice: "дрожа" tagged finite is a gerund, "потревожу" tagged as a gerund
+        is finite, "бы" or "угрюмо" tagged as a verb is not one, and "грохочет"
+        tagged as an adverb is. Features are taken from the dictionary reading.
+        Words the dictionary does not know, or knows under several verb forms,
+        are left to the tagger; so are nouns and names (see
+        :meth:`_fix_pos_from_dictionary`)."""
+        if not self.morph_vocab.word_is_known(token.text.lower()):
+            return
+        forms = self.morph_vocab.parse(token.text)
+        verbal = [f for f in forms if f.tag.POS in _VERB_FORMS]
+        if token.pos in ("VERB", "AUX"):
+            if verbal:
+                if len({_VERB_FORMS[f.tag.POS] for f in verbal}) > 1:
+                    return
+                if (token.feats or {}).get("VerbForm") != _VERB_FORMS[verbal[0].tag.POS]:
+                    self._take_reading(token, verbal)
+            elif not any(f.tag.POS == "PRED" for f in forms):   # "нет" stays a (state) verb
+                # an adverb reading wins over a short adjective: "угрюмо", "вечно"
+                self._take_reading(token, [f for f in forms if f.tag.POS in ("PRCL", "ADVB")] or forms)
+        elif token.pos not in ("NOUN", "PROPN") and all(f.tag.POS == "VERB" for f in forms):
+            self._take_reading(token, forms)
+        elif token.pos in _FUNCTION_POS and all(f.tag.POS == "NOUN" for f in forms):
+            self._take_reading(token, forms)   # "тени" tagged as a particle
+
+    @staticmethod
+    def _take_reading(token, forms: list) -> None:
+        """Give the token the part of speech and features of a dictionary reading:
+        the one sharing most features with the tagger's guess, else the likeliest."""
+        old = (token.feats or {}).items()
+        best = max(forms, key=lambda f: (len(old & f.feats.items()), f.score))
+        token.pos, token.feats = best.pos, dict(best.feats)
+        if token.feats.get("Variant") == "Brev":
+            token.feats["Variant"] = "Short"   # the tagger's name for short forms
+
+    def _readings(self, token: Token) -> set[Reading]:
+        """(case, number, gender) of every dictionary reading that fits the part of
+        speech of an adjective, participle, noun or pronoun; empty if unknown."""
+        wanted = ("ADJF", "ADJS", "PRTF", "PRTS") if token.pos in ("ADJ", "PRT") else ("NOUN", "NPRO")
+        if not self.morph_vocab.word_is_known(token.text.lower()):
+            return set()
+        return {
+            (f.feats.get("Case"), f.feats.get("Number"), f.feats.get("Gender"))
+            for f in self.morph_vocab.parse(token.text) if f.tag.POS in wanted
+        }
 
     def _derived_pos(self, token) -> str | None:
         """PRT for participles and CONV for gerunds, which Universal Dependencies

@@ -92,3 +92,25 @@ def test_prose_has_no_line_units():
     p = predication(TEXT)
     assert p.lines == [] and p.verb_free_line_ratio is None and p.longest_verb_free_run == 0
     assert len(p.sentences) == 2 and all(m.line_id is None for m in p.mentions)
+
+
+def test_verb_forms_come_from_the_dictionary():
+    """Forms the tagger gets wrong on verse: gerunds and «бы» are not finite verbs, «потревожу» is."""
+    from types import SimpleNamespace
+    analyzer = get_analyzer()
+    for word, pos, form, expected in [
+        ("дрожа", "VERB", "Fin", ("VERB", "Conv")), ("потревожу", "VERB", "Conv", ("VERB", "Fin")),
+        ("увидать", "VERB", "Fin", ("VERB", "Inf")), ("бы", "AUX", None, ("PART", None)),
+        ("угрюмо", "VERB", "Fin", ("ADV", None)), ("грохочет", "ADV", None, ("VERB", "Fin")),
+        ("сумерки", "ADV", None, ("NOUN", None)), ("нет", "VERB", "Fin", ("VERB", "Fin")),
+        ("смотрел", "VERB", "Fin", ("VERB", "Fin")),
+    ]:
+        token = SimpleNamespace(text=word, pos=pos, feats={"VerbForm": form} if form else {})
+        analyzer._fix_verb_form(token)
+        assert (token.pos, token.feats.get("VerbForm")) == expected, word
+
+
+def test_gerunds_and_particles_are_not_finite():
+    p = predication("Ловя мгновенья сумрачной печали,\nМы шли неровной, скользкою стезей.\nНе потревожу забытья.", form="verse")
+    assert [m.text for m in p.mentions if m.kind == "finite"] == ["шли", "потревожу"]
+    assert [m.text for m in p.mentions if m.kind == "gerund"] == ["Ловя"]

@@ -4,7 +4,14 @@ Each gold file is JSON: {"text": ..., "links": [{"adjective": lemma, "target": e
 "sent": sentence number}, ...], "entities": {key: {"kind": ..., "mentions": n}}} — the
 last part is optional. Lemmas are compared lowercased with ё folded to е.
 
+tests/gold/corpus/*.json hold longer real texts, annotated by surface form: a list of
+{"title", "form", "text", "links": [{"unit", "adjective", "targets": [accepted nouns]}],
+"finite": [[unit, verb], ...]}, where ``unit`` is the line number in verse and the
+sentence number in prose. The analyser is far from perfect on them, on purpose. Tune
+rules on ``*_dev.json`` only and keep ``*_test.json`` for checking the result.
+
     .venv/bin/python evaluate.py                 # table + missed/spurious links
+    .venv/bin/python evaluate.py --details       # also every error on the corpus
     .venv/bin/python evaluate.py --min-f1 0.9    # exit 1 below the threshold
     .venv/bin/python evaluate.py --update-baseline
 """
@@ -18,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 GOLD_DIR = Path(__file__).parent / "tests" / "gold"
+CORPUS_DIR = GOLD_DIR / "corpus"
 BASELINE = GOLD_DIR / "baseline.json"
 
 Link = tuple[str, str, int]   # (adjective lemma, entity key, sentence id)
@@ -117,6 +125,49 @@ def evaluate(paths: list[Path]) -> tuple[dict[str, Score], Score]:
     return scores, total
 
 
+def score_corpus_text(analyzer, item: dict) -> dict[str, Score]:
+    """Adjective links and finite verbs of one corpus text, by surface form."""
+    result = analyzer.analyze(item["text"], form=item["form"])
+    unit = {t.id: t.line_id if item["form"] == "verse" else t.sent_id for t in result.tokens}
+    links = Counter((fold(m.text), fold(m.target_text), unit[m.token_id])
+                    for e in result.entities for g in e.adjectives for m in g.mentions)
+    link_score = Score()
+    for gold in item["links"]:
+        adj, targets, n = fold(gold["adjective"]), [fold(t) for t in gold["targets"]], gold["unit"]
+        found = next(((adj, t, n) for t in targets if links[(adj, t, n)] > 0), None)
+        if found:
+            links[found] -= 1
+            link_score.tp += 1
+        else:
+            link_score.fn += 1
+            link_score.fn_links.append((adj, "/".join(targets), n))
+    link_score.fp_links = list(links.elements())
+    link_score.fp = len(link_score.fp_links)
+
+    gold_verbs = Counter((fold(v), "finite", n) for n, v in item["finite"])
+    verbs = Counter((fold(m.text), "finite", unit[m.token_id])
+                    for m in result.predication.mentions if m.kind == "finite")
+    verb_score = Score(tp=(gold_verbs & verbs).total(), fp_links=list((verbs - gold_verbs).elements()),
+                       fn_links=list((gold_verbs - verbs).elements()))
+    verb_score.fp, verb_score.fn = len(verb_score.fp_links), len(verb_score.fn_links)
+    return {"links": link_score, "finite": verb_score}
+
+
+def evaluate_corpus() -> dict[str, dict[str, Score]]:
+    """{file stem: {"links": Score, "finite": Score}} over tests/gold/corpus/."""
+    from text_analysis import get_analyzer
+    analyzer = get_analyzer()
+    out: dict[str, dict[str, Score]] = {}
+    for path in sorted(CORPUS_DIR.glob("*.json")):
+        totals = out[path.stem] = {"links": Score(), "finite": Score()}
+        for item in json.loads(path.read_text(encoding="utf-8")):
+            for task, s in score_corpus_text(analyzer, item).items():
+                totals[task].add(s)
+                totals[task].fp_links += [(a, t, f"{item['title']} {n}") for a, t, n in s.fp_links]
+                totals[task].fn_links += [(a, t, f"{item['title']} {n}") for a, t, n in s.fn_links]
+    return out
+
+
 def fmt_link(link: Link) -> str:
     adj, target, sent = link
     return f"sent {sent}: {adj} → {target}"
@@ -126,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--min-f1", type=float, default=None)
     parser.add_argument("--json", action="store_true", help="print totals as JSON only")
+    parser.add_argument("--details", action="store_true", help="list every error on the corpus")
     parser.add_argument("--update-baseline", action="store_true")
     args = parser.parse_args(argv)
 
@@ -134,6 +186,12 @@ def main(argv: list[str] | None = None) -> int:
     scores, total = evaluate(paths)
     summary = {"f1": round(total.f1, 4), "precision": round(total.precision, 4),
                "recall": round(total.recall, 4), "links": total.tp + total.fn}
+    corpus = evaluate_corpus()
+    summary["corpus"] = {
+        name: {task: {"f1": round(s.f1, 4), "precision": round(s.precision, 4), "recall": round(s.recall, 4)}
+               for task, s in tasks.items()}
+        for name, tasks in corpus.items()
+    }
 
     if args.json:
         print(json.dumps(summary))
@@ -148,6 +206,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {name}: spurious {fmt_link(link)}")
             for err in s.entity_errors:
                 print(f"  {name}: entity   {err}")
+        print()
+        for name, tasks in corpus.items():
+            for task, s in tasks.items():
+                print(f"{name + ' ' + task:20} {s.precision:6.3f} {s.recall:6.3f} {s.f1:6.3f} {s.fp:3d} {s.fn:3d}")
+        if args.details:
+            for name, tasks in corpus.items():
+                for s in tasks.values():
+                    for kind, items in (("missed", s.fn_links), ("spurious", s.fp_links)):
+                        for adj, target, where in items:
+                            print(f"  {name}: {kind:8} {adj} → {target}  [{where}]")
     if args.update_baseline:
         BASELINE.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"baseline written to {BASELINE}")

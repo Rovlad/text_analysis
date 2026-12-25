@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field, asdict
-from typing import Any, TYPE_CHECKING
+from typing import Any, Callable, TYPE_CHECKING
 
 if TYPE_CHECKING:  # avoid a circular import at runtime
     from .analyzer import Span, Token
@@ -31,6 +31,15 @@ OBJECT_RELS = ("obj", "iobj")
 # these is usually a displaced attribute ("Последний отдали сигнал")
 NOMINAL_RELS = {"nsubj", "nsubj:pass", "obj", "iobj", "obl", "nmod"}
 MAX_CONJ_DEPTH = 5
+# how far (in tokens) the parser-independent fallback looks for the noun of an
+# adjective, and what may stand between them ("чистой, холодной и тёмной воды")
+NEARBY_FULL = 5
+NEARBY_SHORT = 4
+NEARBY_BETWEEN_POS = {"ADJ", "PRT", "DET", "CCONJ", "ADV", "PART"}
+NEARBY_BETWEEN_TEXT = {",", "-", "–", "—"}
+
+# (case, number, gender) of one dictionary reading of a word; None where it has no such feature
+Reading = tuple["str | None", "str | None", "str | None"]
 # tags the NER tagger sometimes swallows at the edge of a name ("Старый Петров")
 NAME_EDGE_POS = {"ADJ", "PRT", "DET", "NUM", "PUNCT", "SYM", "X"}
 
@@ -165,8 +174,16 @@ def _trim_name(span: Span, members: list[Token]) -> tuple[_Name, list[Token]]:
 class _Tree:
     """Indexes tokens and spans for quick navigation."""
 
-    def __init__(self, tokens: list[Token], spans: list[Span], span_of: dict[str, Span] | None = None):
+    def __init__(self, tokens: list[Token], spans: list[Span], span_of: dict[str, Span] | None = None,
+                 readings: Callable[[Token], set[Reading]] | None = None):
         self.by_id = {t.id: t for t in tokens}
+        self._readings = readings
+        self._reading_cache: dict[str, set[Reading]] = {}
+        self.sentences: dict[int, list[Token]] = defaultdict(list)
+        self.position: dict[str, int] = {}   # token id -> index in its sentence
+        for t in tokens:
+            self.position[t.id] = len(self.sentences[t.sent_id])
+            self.sentences[t.sent_id].append(t)
         self.prev: dict[str, Token] = {}
         for a, b in zip(tokens, tokens[1:]):
             if a.sent_id == b.sent_id:
@@ -240,11 +257,24 @@ class _Tree:
             return None
         head = self.head(adj)
         if adj.rel == "amod" and head is not None and head.pos in TARGET_POS:
+            if self.compatible(adj, head):
+                return head, "attributive"
+            # a head that cannot agree ("лучших дней живые были": живые -> дней) gives
+            # way to a neighbour that does, but stays if there is none ("два больших дома")
+            return self._nearby(adj) or (head, "attributive")
+        # a participle clause ("книга, лежащая на столе")
+        if (adj.pos == "PRT" and adj.rel == "acl" and head is not None
+                and head.pos in ("NOUN", "PROPN") and self.compatible(adj, head)):
             return head, "attributive"
         # substantivised adjective as the noun ("старый больной попросил воды")
         if (adj.rel == "amod" and head is not None and head.pos == "ADJ"
                 and head.rel in NOMINAL_RELS and agrees(adj, head, case=True)):
             return head, "attributive"
+        return (self._by_predicate(adj, head, depth) or self._displaced(adj)
+                or self._postposed(adj) or self._nearby(adj))
+
+    def _by_predicate(self, adj: Token, head: Token | None, depth: int) -> tuple[Token, str] | None:
+        """Links through a subject, a coordinated adjective or a controlling verb."""
         # an adjective with its own subject is a predicate ("..., а Мария была весёлая"),
         # even when the parser coordinates it with an earlier adjective
         subj = self.child(adj, SUBJECT_RELS)
@@ -260,7 +290,61 @@ class _Tree:
             controller = self.child(head, OBJECT_RELS) or self.subject_of(head)
             if controller is not None:
                 return self._predicative(adj, controller)
-        return self._displaced(adj) or self._postposed(adj)
+        return None
+
+    def readings(self, t: Token) -> set[Reading]:
+        if self._readings is None:
+            return set()
+        if t.id not in self._reading_cache:
+            self._reading_cache[t.id] = self._readings(t)
+        return self._reading_cache[t.id]
+
+    def compatible(self, adj: Token, noun: Token, nominative: bool = False) -> bool:
+        """Can the two words agree under some pair of dictionary readings? The
+        tagger's own features are often wrong on verse («тени» as genitive
+        singular), so they are used only for words the dictionary does not know.
+        ``nominative`` asks for a subject of a short-form predicate instead."""
+        adj_readings, noun_readings = self.readings(adj), self.readings(noun)
+        if not adj_readings or not noun_readings:
+            return agrees(adj, noun, case=not nominative) and (
+                not nominative or noun.feats.get("Case") == "Nom")
+        for adj_case, adj_num, adj_gen in adj_readings:
+            for case, num, gen in noun_readings:
+                if (case != "Nom") if nominative else (adj_case and case and adj_case != case):
+                    continue
+                if adj_num and num and adj_num != num:
+                    continue
+                if adj_num == "Plur" or not adj_gen or not gen or adj_gen == gen:
+                    return True
+        return False
+
+    def _nearby(self, adj: Token) -> tuple[Token, str] | None:
+        """Last resort that ignores the parse: a full form takes the nearest noun
+        after it, then before it, with nothing but other modifiers in between; a
+        short form ("Глаза бездонны") takes the nearest nominative on either side.
+        Neuter short forms are skipped, being mostly adverbs («уныло»)."""
+        sentence, i = self.sentences[adj.sent_id], self.position[adj.id]
+        if _is_full_form(adj):
+            for step in (1, -1):
+                for d in range(1, NEARBY_FULL + 1):
+                    j = i + step * d
+                    if not 0 <= j < len(sentence):
+                        break
+                    t = sentence[j]
+                    if t.pos in ("NOUN", "PROPN"):
+                        if self.compatible(adj, t):
+                            return t, "attributive"
+                        break
+                    if t.pos not in NEARBY_BETWEEN_POS and t.text not in NEARBY_BETWEEN_TEXT:
+                        break
+            return None
+        if adj.feats.get("Variant") == "Short" and adj.feats.get("Gender") != "Neut":
+            for d in range(1, NEARBY_SHORT + 1):
+                for j in (i - d, i + d):
+                    if (0 <= j < len(sentence) and sentence[j].pos in TARGET_POS
+                            and self.compatible(adj, sentence[j], nominative=True)):
+                        return sentence[j], "predicative"
+        return None
 
     def _displaced(self, adj: Token) -> tuple[Token, str] | None:
         """Inverted word order ("Последний отдали сигнал") makes the parser read
@@ -280,12 +364,15 @@ class _Tree:
             return candidates[0], "attributive"
         return None
 
-    @staticmethod
-    def _predicative(adj: Token, target: Token) -> tuple[Token, str] | None:
+    def _predicative(self, adj: Token, target: Token) -> tuple[Token, str] | None:
         """Predicative links are inferred, not given by the parser, so demand that
         the adjective agrees with the noun: a short neuter form coordinated with a
         verb ("ходили важно") is an adverb, not a description of the subject."""
         if target.pos not in TARGET_POS or not agrees(adj, target):
+            return None
+        # a full-form predicate is nominative or instrumental, never «неведомую»
+        cases = {case for case, _, _ in self.readings(adj)}
+        if cases and not cases & {None, "Nom", "Ins"}:
             return None
         return target, "predicative"
 
@@ -390,8 +477,8 @@ def _mentions(tree: _Tree, tokens: list[Token]) -> list[Mention]:
 
 def _mention(tree: _Tree, t: Token) -> Mention | None:
     key, label, kind, ner = tree.entity_key(t)
-    if len(key) < 2:
-        return None  # a stray letter ("а", "и") that the tagger took for a noun
+    if len(key) < 2 and t.pos != "PRON":
+        return None  # a stray letter ("а", "и") that the tagger took for a noun; «я» stays
     pair = any(c.rel == "conj" and c.pos in ("NOUN", "PROPN") for c in tree.children.get(t.id, ()))
     return Mention(
         token=t, occ=tree.occurrence(t), key=key, label=label, kind=kind, ner=ner,
@@ -461,12 +548,13 @@ def _personal_antecedent(pron: Mention, earlier: list[Mention], referred: set[st
 
 def collect_adjectives(
     tokens: list[Token], spans: list[Span], span_of: dict[str, Span] | None = None,
-    resolve_pronouns: bool = True,
+    resolve_pronouns: bool = True, readings: Callable[[Token], set[Reading]] | None = None,
 ) -> list[EntityAdjectives]:
     """``span_of`` (token id -> span) may be passed when the caller has already
     computed it with :func:`map_tokens_to_spans`. With ``resolve_pronouns`` the
-    adjectives of "он"/"она"/"они"/"который" go to the noun they refer to."""
-    tree = _Tree(tokens, spans, span_of)
+    adjectives of "он"/"она"/"они"/"который" go to the noun they refer to. ``readings`` gives the
+    dictionary readings of a token; without it agreement is checked on its features."""
+    tree = _Tree(tokens, spans, span_of, readings)
 
     mentions = _mentions(tree, tokens)
     if resolve_pronouns:
@@ -477,8 +565,7 @@ def collect_adjectives(
     groups: dict[str, dict[str, AdjectiveGroup]] = defaultdict(dict)
 
     for adj in tokens:
-        # adjectives, plus participles the tagger itself treated as adjectives ("потрёпанную книгу")
-        if not (adj.pos == "ADJ" or (adj.pos == "PRT" and adj.ud_pos == "ADJ")):
+        if adj.pos not in ("ADJ", "PRT"):
             continue
         if not any(ch.isalpha() for ch in adj.text):
             continue  # "1" in "Глава 1" tagged as an adjective
