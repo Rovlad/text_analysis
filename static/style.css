@@ -126,3 +126,16 @@ main.about li b { font-weight: 600; }
 .history a { font-weight: 600; }
 .history button { padding: .3rem .7rem; font-weight: 500; }
 .outdated { padding: .05rem .45rem; border-radius: 4px; background: #fff7ed; color: #7c4a03; }
+
+/* Assistant */
+#chat .question { width: fit-content; max-width: 85%; margin: 1rem 0 .75rem auto; padding: .5rem .8rem; background: #e8effa; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#chat .answer { overflow-wrap: anywhere; }
+#chat .answer .para { margin: 0 0 .6rem; }
+#chat .answer ul { margin: 0 0 .6rem; padding-left: 1.25rem; }
+#chat .answer li { margin-bottom: .3rem; }
+#chat blockquote { margin: .35rem 0; padding: .3rem .75rem; border-left: 3px solid var(--accent); background: #fff; white-space: pre-wrap; }
+#chat button.ref { padding: 0 .4rem; font-size: .8rem; font-weight: 500; color: var(--accent); background: #fff; border: 1px solid var(--border); border-radius: 6px; white-space: nowrap; }
+#chat button.ref[aria-expanded="true"] { border-color: var(--accent); }
+#chat-form { display: flex; gap: .5rem; align-items: flex-end; margin-top: .75rem; }
+#chat-form textarea { flex: 1; min-width: 0; }
+#chat-suggestions[hidden] { display: none; }

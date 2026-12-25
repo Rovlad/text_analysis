@@ -32,6 +32,14 @@ overrides; `tests/conftest.py` points it at a temp file). One row per digest of 
 frontend must cope or `SCHEMA_VERSION` must get a migration. `ANALYZER_VERSION` is a digest of `text_analysis/*.py`, so
 any edit there marks saved rows `outdated`.
 
+**`assistant.py`** — `ask(analysis, question, history)` streams an answer about a stored API response as dicts
+(`text`/`tool`, then exactly one `done`/`error`; errors never raise because the HTTP response has already started).
+`Analysis` wraps the stored response; its lookups are the tools, run by the SDK's tool runner. Places are cited as
+`[[n]]` (verse line, or sentence in prose) and `index.html` turns them into quotes from the real text. The context goes
+into the first user message with a cache breakpoint: keep it deterministic and the history append-only. It lives
+outside `text_analysis/` so that editing it does not mark saved rows `outdated`. `SYSTEM` describes the measures of
+stage 3: update it when they change. Tests replace only the SDK's HTTP transport.
+
 Two layers with a strict dependency direction: `text_analysis/` is a framework-independent library; `app.py` is a thin
 Flask wrapper (decodes uploads as UTF-8 or Windows-1251, enforces size limits, returns compact non-ASCII JSON).
 

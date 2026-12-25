@@ -30,6 +30,8 @@ Paste a text or upload a `.txt` file and get:
 
 * **History** – every analysis is saved locally and can be reopened, searched, renamed
   and deleted at `/history`.
+* **Assistant** (optional) – answers questions about a saved analysis in plain words, citing the
+  lines or sentences it relies on. It uses the paid Claude API; everything else works offline.
 
 ## Stack
 
@@ -165,7 +167,27 @@ analysis refreshes it and keeps its id and title. `outdated` means that the code
 | `PATCH /api/analyses/<id>` | rename: `{"title": "…"}` |
 | `DELETE /api/analyses/<id>` | delete |
 
-There are no accounts: anyone who can reach the server can read and delete the history.
+There are no accounts: anyone who can reach the server can read and delete the history
+and ask the assistant questions at your expense.
+
+### Assistant
+
+The assistant needs a Claude Console account with credits. Set up access once, then restart the app:
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+A question sends to Anthropic the summary of the analysis, the text (whole up to 40,000 characters;
+of a longer one the beginning, plus whatever the assistant looks up) and the conversation so far.
+Nothing is sent until a question is asked. The model is `MODEL` in `assistant.py`; Anthropic
+requires 30-day data retention for it.
+
+`POST /api/analyses/<id>/ask` takes JSON `{"question": "…", "history": [{"role": "user", "content": "…"},
+{"role": "assistant", "content": "…"}]}` and streams JSON lines: `{"type": "text", "text": "…"}`,
+`{"type": "tool", "name": "…"}` when it looks something up, and at the end `{"type": "done"}` or
+`{"type": "error", "error": "…"}`. `[[12]]` in the text refers to verse line 12, or sentence 12 of
+prose. The server keeps no conversation. Token usage is written to the server log.
 
 Tags follow [Universal Dependencies](https://universaldependencies.org/u/pos/), with
 two derived tags for classes that UD folds into VERB/ADJ: `PRT` (причастие, from
@@ -179,6 +201,7 @@ type (`ner`); `entities` is derived from these in `text_analysis/adjectives.py`.
 ```
 app.py                  Flask routes
 history.py              saved analyses (SQLite)
+assistant.py            explains a saved analysis through the Claude API
 text_analysis/          analysis library (framework-independent)
   analyzer.py           Natasha pipeline, Token/Span/Stats dataclasses
   adjectives.py         stage 2: adjective -> noun linking over the dependency tree

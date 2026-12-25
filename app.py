@@ -1,12 +1,15 @@
-"""Flask front end for the Russian text analyser: analysis, exports and saved results."""
+"""Flask front end for the Russian text analyser: analysis, exports, saved results and the assistant."""
 from __future__ import annotations
 
+import json
+import logging
 import os
 import sqlite3
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
 
+import assistant
 from history import History, clean_title
 from text_analysis import POS_LABELS, TEXT_FORMS, get_analyzer
 
@@ -142,6 +145,30 @@ def delete_analysis(id_: int):
     return jsonify(deleted=id_) if _history().delete(id_) else _not_found()
 
 
+@app.post("/api/analyses/<int:id_>/ask")
+def ask_assistant(id_: int):
+    """Answer a question about a saved analysis as a stream of JSON lines (see assistant.ask)."""
+    # Only a JSON body is read: another website cannot send one here without the browser asking
+    # first (CORS), so it cannot spend the user's API credit.
+    body = request.get_json(silent=True)
+    question = body.get("question") if isinstance(body, dict) else None
+    if not isinstance(question, str) or not question.strip():
+        return jsonify(error="Введите вопрос."), 400
+    if len(question) > assistant.MAX_QUESTION_CHARS:
+        return jsonify(error=f"Вопрос слишком длинный (максимум {assistant.MAX_QUESTION_CHARS} символов)."), 400
+    try:
+        history = assistant.clean_history(body.get("history", []))
+    except ValueError:
+        return jsonify(error="Неверная история беседы."), 400
+    found = _history().get(id_)
+    if found is None:
+        return _not_found()
+    meta, result = found
+    events = assistant.ask(assistant.Analysis(result, meta["title"]), question.strip(), history)
+    return Response((json.dumps(e, ensure_ascii=False) + "\n" for e in events), mimetype="application/x-ndjson",
+                    headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
 @app.errorhandler(sqlite3.Error)
 def history_unavailable(_exc):
     app.logger.exception("history database error")
@@ -154,5 +181,6 @@ def too_large(_exc):
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     get_analyzer()  # load models before serving the first request
     app.run(debug=True, port=int(os.environ.get("PORT", 5001)))
