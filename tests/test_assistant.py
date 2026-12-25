@@ -68,6 +68,11 @@ def test_context_holds_a_short_text_whole_and_only_the_start_of_a_long_one(analy
     assert "only its first 15 of 5" in analysis.context()
 
 
+def test_longest_verb_free_run_stops_at_a_separator():
+    result = get_analyzer().analyze("Ночь.\nТишина.\n***\nУлица.\nФонарь.", form="verse").to_dict()
+    assert "longest run of verb-free lines: 2 (from [[1]] to [[2]])" in Analysis(result).summary()
+
+
 def test_long_results_say_what_was_left_out():
     result = get_analyzer().analyze("Дом стоял у реки. " * 900, form="prose").to_dict()
     text = Analysis(result).read(1, 900)

@@ -138,6 +138,12 @@ def test_prepositional_phrase_is_not_the_predicate_of_an_existential_clause():
     assert nominal("Навстречу помыслам творца.") == set()   # no nominative at all
 
 
+@pytest.mark.parametrize("text, name", [
+    ("Афины. Жаркий полдень.", "Афины"), ("Карпаты.", "Карпаты"), ("Старый Зурбаган.", "Зурбаган")])
+def test_plural_and_unknown_names_are_nominatives(text, name):
+    assert (name, "nominative") in nominal(text)
+
+
 def test_genitives_that_look_like_nominatives():
     assert nominal("3 марта 1903") == set()
     assert nominal("Моей матери") == set()

@@ -138,7 +138,7 @@ class Analysis:
         best: list[int] = []
         run: list[int] = []
         for unit in self.r["predication"]["lines"]:
-            run = [*run, unit["id"]] if unit["verb_free"] else [] if unit["words"] else run
+            run = [*run, unit["id"]] if unit["verb_free"] else []   # as in collect_predication
             if len(run) > len(best):
                 best = run
         return f" (from [[{best[0]}]] to [[{best[-1]}]])" if best else ""

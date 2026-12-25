@@ -280,9 +280,15 @@ class _NominalPredicates:
     def _false_nominative(self, t: Token) -> bool:
         """A genitive or dative that coincides with a nominative form: «3 марта»,
         «Моей матери», «на завесе окна», «Марии Павловне» (as a plural)."""
-        if (t.pos == "PROPN" and self.readings
-                and not any(case == "Nom" and number != "Plur" for case, number, _ in self.readings(t))):
-            return True
+        if t.pos == "PROPN" and self.readings:
+            readings = self.readings(t)
+            plural_only = not any(case == "Nom" and number != "Plur" for case, number, _ in readings)
+            # A name with singular forms is hardly ever meant in the plural, so the tagger must
+            # say so («Афины», also a genitive of «Афина»); «Карпаты» has no singular at all, and
+            # a name the dictionary does not know («Зурбаган») has only the tagger's case.
+            if (plural_only and any(number == "Sing" for _, number, _ in readings)
+                    and t.feats.get("Case") != "Nom"):
+                return True
         prev = self.tokens[self.position[t.id] - 1] if self.position[t.id] else None
         if prev is None or prev.text.lower() in PREPOSITION_OBJECTS:
             return False
