@@ -18,3 +18,14 @@ def test_gold_f1_not_below_baseline():
     ] + [f"{name}: entity {err}" for name, s in scores.items() for err in s.entity_errors]
     assert total.f1 >= baseline["f1"] - 0.005, "\n".join([f"F1 {total.f1:.3f} < baseline {baseline['f1']:.3f}", *problems])
     assert not any(s.entity_errors for s in scores.values()), "\n".join(problems)
+
+
+def test_corpus_scores_not_below_baseline():
+    """Real poems and prose (tests/gold/corpus/), far from perfect but not to get worse."""
+    baseline = json.loads(evaluate.BASELINE.read_text(encoding="utf-8"))["corpus"]
+    corpus = evaluate.evaluate_corpus()
+    assert corpus.keys() == baseline.keys()
+    worse = [f"{name} {task}: F1 {s.f1:.3f} < baseline {baseline[name][task]['f1']:.3f}"
+             for name, tasks in corpus.items() for task, s in tasks.items()
+             if s.f1 < baseline[name][task]["f1"] - 0.005]
+    assert not worse, "\n".join([*worse, "see evaluate.py --details"])

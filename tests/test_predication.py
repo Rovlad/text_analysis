@@ -92,3 +92,71 @@ def test_prose_has_no_line_units():
     p = predication(TEXT)
     assert p.lines == [] and p.verb_free_line_ratio is None and p.longest_verb_free_run == 0
     assert len(p.sentences) == 2 and all(m.line_id is None for m in p.mentions)
+
+
+def test_verb_forms_come_from_the_dictionary():
+    """Forms the tagger gets wrong on verse: gerunds and «бы» are not finite verbs, «потревожу» is."""
+    from types import SimpleNamespace
+    analyzer = get_analyzer()
+    for word, pos, form, expected in [
+        ("дрожа", "VERB", "Fin", ("VERB", "Conv")), ("потревожу", "VERB", "Conv", ("VERB", "Fin")),
+        ("увидать", "VERB", "Fin", ("VERB", "Inf")), ("бы", "AUX", None, ("PART", None)),
+        ("угрюмо", "VERB", "Fin", ("ADV", None)), ("грохочет", "ADV", None, ("VERB", "Fin")),
+        ("сумерки", "ADV", None, ("NOUN", None)), ("нет", "VERB", "Fin", ("VERB", "Fin")),
+        ("смотрел", "VERB", "Fin", ("VERB", "Fin")),
+    ]:
+        token = SimpleNamespace(text=word, pos=pos, feats={"VerbForm": form} if form else {})
+        analyzer._fix_verb_form(token)
+        assert (token.pos, token.feats.get("VerbForm")) == expected, word
+
+
+def test_gerunds_and_particles_are_not_finite():
+    p = predication("Ловя мгновенья сумрачной печали,\nМы шли неровной, скользкою стезей.\nНе потревожу забытья.", form="verse")
+    assert [m.text for m in p.mentions if m.kind == "finite"] == ["шли", "потревожу"]
+    assert [m.text for m in p.mentions if m.kind == "gerund"] == ["Ловя"]
+
+
+def nominal(text, **kw):
+    return {(m.text, m.kind) for m in predication(text, **kw).mentions if m.kind in ("nominal", "nominative")}
+
+
+def test_coordinated_nominal_predicates_count_one_by_one():
+    assert nominal("Одежды бедны и грубы.") == {("бедны", "nominal"), ("грубы", "nominal")}
+    assert nominal("Тепло и темно.") == {("Тепло", "nominal"), ("темно", "nominal")}
+
+
+def test_clause_with_a_verb_has_no_nominal_predicate():
+    for text in ("Но голос мой, как воздух свежий,\nПропел давно, замолк давно", "Руль дощатый сдвинул,\nПарус распустил",
+                 "И стоны заглушал угрюмо."):
+        assert nominal(text, form="verse") == set(), text
+
+
+def test_prepositional_phrase_is_not_the_predicate_of_an_existential_clause():
+    assert nominal("У меня такие крохотные ножки.") == {("ножки", "nominative")}
+    assert nominal("На ручке сморщенной – колечки.") == {("колечки", "nominative")}
+    assert nominal("В Тебе – спасенье!") == {("спасенье", "nominative")}
+    assert nominal("Навстречу помыслам творца.") == set()   # no nominative at all
+
+
+@pytest.mark.parametrize("text, name", [
+    ("Афины. Жаркий полдень.", "Афины"), ("Карпаты.", "Карпаты"), ("Старый Зурбаган.", "Зурбаган")])
+def test_plural_and_unknown_names_are_nominatives(text, name):
+    assert (name, "nominative") in nominal(text)
+
+
+def test_genitives_that_look_like_nominatives():
+    assert nominal("3 марта 1903") == set()
+    assert nominal("Моей матери") == set()
+    assert nominal("Назад! В глухие склепы!") == set()
+
+
+def test_predicate_noun_after_a_dash():
+    for text, word in (("Россия – Сфинкс.", "Сфинкс"), ("Это небо – твое!", "твое"),
+                       ("Предки мои – поколенье рабов.", "поколенье")):
+        assert nominal(text) == {(word, "nominal")}, text
+    assert nominal("За плечами – ружьеца.") == {("ружьеца", "nominative")}
+
+
+def test_impersonal_predicates():
+    assert nominal("Не надо свечки.") == {("надо", "nominal")}
+    assert nominal("Душе легко вернуться снова.") == {("легко", "nominal")}

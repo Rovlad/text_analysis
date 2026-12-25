@@ -4,4 +4,6 @@ natasha==1.6.0
 # pymorphy2 (natasha's lemmatizer) imports pkg_resources, which setuptools removed in 80.0.
 setuptools<80
 flask>=3.0
+# Claude API client for the assistant (assistant.py); the analysis itself works offline.
+anthropic>=2.25,<3
 pytest>=8.0

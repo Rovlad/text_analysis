@@ -26,6 +26,20 @@ No linter or formatter is configured. `.claude/launch.json` launches the Flask a
 
 ## Architecture
 
+**`history.py`** — `History(path)` keeps API responses in SQLite (`data/history.db`; `HISTORY_DB` env or `app.config`
+overrides; `tests/conftest.py` points it at a temp file). One row per digest of text + options, upserted by
+`/api/analyze`; the response is a zlib JSON blob, so changing its shape means old rows still have the old shape: the
+frontend must cope or `SCHEMA_VERSION` must get a migration. `ANALYZER_VERSION` is a digest of `text_analysis/*.py`, so
+any edit there marks saved rows `outdated`.
+
+**`assistant.py`** — `ask(analysis, question, history)` streams an answer about a stored API response as dicts
+(`text`/`tool`, then exactly one `done`/`error`; errors never raise because the HTTP response has already started).
+`Analysis` wraps the stored response; its lookups are the tools, run by the SDK's tool runner. Places are cited as
+`[[n]]` (verse line, or sentence in prose) and `index.html` turns them into quotes from the real text. The context goes
+into the first user message with a cache breakpoint: keep it deterministic and the history append-only. It lives
+outside `text_analysis/` so that editing it does not mark saved rows `outdated`. `SYSTEM` describes the measures of
+stage 3: update it when they change. Tests replace only the SDK's HTTP transport.
+
 Two layers with a strict dependency direction: `text_analysis/` is a framework-independent library; `app.py` is a thin
 Flask wrapper (decodes uploads as UTF-8 or Windows-1251, enforces size limits, returns compact non-ASCII JSON).
 
@@ -44,6 +58,9 @@ Post-processing that corrects the news-trained tagger lives here and is worth kn
   retagged; a PROPN known only as an adjective («Усталый Петров») or only as a verb («Войди на закате») becomes
   ADJ/VERB unless it is a whole NER span;
 - derived tags `PRT` (participle) and `CONV` (gerund) that UD folds into VERB/ADJ; the tagger's tag is kept in `ud_pos`;
+- dictionary verb-form correction (`_fix_verb_form`): when every verbal reading has one form, it overrides the tagger's
+  («дрожа» → gerund, «потревожу» → finite); a "verb" with no verbal reading («бы», «угрюмо») is retagged, as is a
+  function-word tag on a dictionary-only noun. `_take_reading` sets features along with the tag; never change `pos` alone;
 - adjectival participles get a masculine-nominative lemma («потрёпанный») instead of the infinitive.
 
 Verse is told from prose by layout (`detect_form`: ≥ 3 non-empty lines, median ≤ 9 words per line, ≥ 40 % of
@@ -60,7 +77,9 @@ gender/number agreement, scored by recency, subjecthood, kind), and resolves eac
 ever `attributive` or `predicative`: amod (also reached through `conj` chains, and onto a substantivised adjective) is
 attributive; an adjective with its own subject (checked *before* following `conj`), a coordinated predicate borrowing
 the first conjunct's subject, and an xcomp resolved to its object/subject controller («считал книгу важной») are all
-predicative; `_displaced` and `_postposed` are attributive fallbacks for parser slips on verse. Inferred links
+predicative; `_displaced` and `_postposed` are attributive fallbacks for parser slips on verse, and `_nearby` is the last resort that
+ignores the parse and takes the closest agreeing noun. `compatible()` checks agreement over all dictionary `readings`
+(passed in by the analyzer as a callable) and falls back to tagger features. Participles (PRT) are handled like adjectives. Inferred links
 (predicative, fallbacks) require gender/number agreement via `agrees()` so adverbs mis-tagged as short adjectives are
 not attached. Name handling: `map_tokens_to_spans` is the single linear token→span pass shared with the analyzer;
 `_trim_name` drops adjectives NER swallowed at a span's edge; person-like spans (PER, or animate PROPNs whatever the
@@ -70,8 +89,9 @@ PROPN joins a name if exactly one known name contains its lemma. Entities are cl
 resolved pronoun carries `via="pronoun"` and the pronoun occurrence `pronoun=True`.
 
 **`text_analysis/predication.py`** — `collect_predication(tokens, sentences, lines)` classifies every predicate
-token (`finite`, `infinitive`, `participle`, `gerund`, `nominal` = has a `cop`/subject child or a short-form root,
-`nominative` = noun root with neither; a token that is itself a subject is never a predicate), counts
+token (`finite`, `infinitive`, `participle`, `gerund`, `nominal`, `nominative`; the last two come from `_NominalPredicates`, one instance per sentence, which treats the
+parse only as a source of candidates and decides by clause: `clause`/`segment` split the sentence at punctuation, a
+clause with a full verb has no nominal predicate, and prepositions, dictionary cases and dashes do the rest), counts
 nominalisations by suffix (`NOMINALIZATION_SUFFIXES`, deverbal only, ё folded) and sorts finite verbs by lemma
 into `STATE_VERBS` / `PERCEPTION_VERBS` / action. Per-unit counts go by verse line (verse) and by sentence
 (always); a VERB without `VerbForm` counts as finite because dictionary-retagged verbs carry no verb features.
@@ -79,7 +99,9 @@ Densities are per 100 word tokens and keep the names of the Balmont corpus study
 
 **Quality gate**: `tests/gold/*.json` are annotated texts; `tests/test_gold.py` fails if `evaluate.py`'s total link
 F1 drops below `tests/gold/baseline.json`. When a rule change is a deliberate improvement, add or fix gold links,
-then run `evaluate.py --update-baseline` and commit the baseline with the change.
+then run `evaluate.py --update-baseline` and commit the baseline with the change. `tests/gold/corpus/` holds real
+poems and prose annotated by surface form for links, finite verbs and nominal predicates, gated per file and task; tune only on
+`*_dev.json`, never on `*_test.json`, and use `evaluate.py --details` to see the errors.
 
 **`templates/index.html`** — the whole frontend: vanilla JS that POSTs the form to `/api/analyze` and renders
 collapsible, lazily built panels (token table with search/POS filter and paged rendering for long texts, frequency
@@ -119,7 +141,8 @@ stretches where consecutive verb-free lines add no new noun/adjective lemmas («
 действия» (a finite action verb after ≥ N verb-free lines), report how often the mode changes (alternation
 предмет → состояние → восприятие → действие). Markers go on the mode strip from option A.
 
-**Option D — quality gate for stage 3.** Extend the gold format with an optional `lines: [{line, mode, finite,
+**Option D — quality gate for stage 3.** (Finite verbs and nominal predicates are done, see
+`tests/gold/corpus/`; modes are not.) Extend the gold format with an optional `lines: [{line, mode, finite,
 nominal}]` block and give `evaluate.py` a second task (`--task predication`) with its own baseline key; start with
 the poems the study hand-counted (Fet «Шёпот, робкое дыханье» 0 finite verbs, Balmont «Безглагольность» 14, Blok
 «Ночь, улица, фонарь, аптека» 5, Khlebnikov «Заклятие смехом» 10).

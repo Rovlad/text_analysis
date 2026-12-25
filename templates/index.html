@@ -10,6 +10,7 @@
   <main>
     <h1>Анализ русского текста</h1>
     <p class="hint">Вставьте текст или загрузите файл <code>.txt</code>. Каждому слову будет присвоена часть речи, а ниже появится сводная статистика. <a href="{{ url_for('about') }}">Что умеет программа →</a></p>
+    <nav class="nav"><a href="{{ url_for('history_page') }}">История анализов</a></nav>
 
     <form id="form">
       <textarea id="text" name="text" rows="10" placeholder="Вставьте текст сюда…"></textarea>
@@ -45,6 +46,25 @@
         <button type="button" data-export="predication" title="Сказуемые по строкам (стихи) или по предложениям (проза): личные глаголы, неличные формы, именные и назывные">predication.csv</button>
         <button type="button" data-export="json" title="Полный ответ /api/analyze">analysis.json</button>
       </div>
+      <details class="panel" data-panel="assistant">
+        <summary><h2>Спросить об анализе</h2></summary>
+        <div class="panel-body">
+        <p class="hint">Ассистент Claude объясняет результаты простыми словами и ссылается на места в тексте. При каждом вопросе текст (длинный — частями) и результаты анализа отправляются в Anthropic; запросы платные. Ассистент может ошибаться. Беседа не сохраняется.</p>
+        <div id="chat" aria-live="polite"></div>
+        <div class="filters" id="chat-suggestions">
+          <button type="button">Что главное в этих результатах?</button>
+          <button type="button">Что здесь значит «Событийность»?</button>
+          <button type="button">Кто и что описано подробнее всего и как?</button>
+          <button type="button">Где анализ мог ошибиться?</button>
+        </div>
+        <form id="chat-form">
+          <textarea id="chat-input" rows="2" maxlength="4000" placeholder="Ваш вопрос… (Enter — отправить, Shift+Enter — новая строка)" aria-label="Вопрос ассистенту"></textarea>
+          <button type="submit" id="chat-send">Спросить</button>
+          <button type="button" id="chat-stop" class="secondary" hidden>Остановить</button>
+        </form>
+        </div>
+      </details>
+
       <details class="panel" data-panel="pos">
         <summary><h2>Части речи</h2></summary>
         <div class="panel-body">
@@ -276,13 +296,34 @@
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || resp.statusText);
         render(data);
-        statusEl.textContent = '';
+        statusEl.textContent = data.analysis ? 'Сохранено в истории' : 'Не удалось сохранить в историю';
+        // A reload reopens this analysis instead of starting from an empty form.
+        history.replaceState(null, '', data.analysis ? '?analysis=' + data.analysis.id : location.pathname);
       } catch (err) {
         statusEl.textContent = 'Ошибка: ' + err.message;
       } finally {
         document.getElementById('submit').disabled = false;
       }
     });
+
+    // /?analysis=<id> opens a saved analysis with the text and options it was made with.
+    async function openSaved(id) {
+      statusEl.textContent = 'Открываю…';
+      try {
+        const resp = await fetch('/api/analyses/' + encodeURIComponent(id));
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        const saved = data.analysis;
+        document.getElementById('text').value = data.text;
+        formSelect.value = saved.form_option;
+        pronounToggle.checked = saved.resolve_pronouns;
+        render(data);
+        statusEl.textContent = '«' + saved.title + '»' + (saved.outdated
+          ? ' — сделано прежней версией анализатора; нажмите «Анализировать», чтобы обновить' : '');
+      } catch (err) {
+        statusEl.textContent = 'Ошибка: ' + err.message;
+      }
+    }
 
     function el(tag, attrs = {}, ...children) {
       const node = document.createElement(tag);
@@ -293,8 +334,130 @@
       return node;
     }
 
+    // --- Assistant: a conversation about the analysis on screen. It lives in this page only;
+    // each question sends the earlier answers back, and the server adds the saved analysis.
+    const chat = document.getElementById('chat');
+    const chatInput = document.getElementById('chat-input');
+    const chatSuggestions = document.getElementById('chat-suggestions');
+    const TOOL_STATUS = {
+      read_text: 'Читаю текст…', search_text: 'Ищу в тексте…', list_words: 'Смотрю частотные слова…',
+      list_entities: 'Смотрю лица и предметы…', get_entity: 'Смотрю описания…',
+      list_predicates: 'Смотрю сказуемые…', word_by_word: 'Проверяю разбор…',
+    };
+    let chatHistory = [];
+    let chatAbort = null;
+
+    function resetChat() {
+      chatAbort?.abort();
+      chatHistory = [];
+      chat.replaceChildren();
+      chatSuggestions.hidden = false;
+      const saved = !!lastResult.analysis;
+      document.getElementById('chat-send').disabled = !saved;
+      for (const b of chatSuggestions.children) b.disabled = !saved;
+      chatInput.disabled = !saved;
+      if (!saved) chat.append(el('p', { class: 'muted' }, 'Анализ не сохранён в истории, поэтому спросить о нём нельзя.'));
+    }
+
+    // The little Markdown the assistant uses, built as DOM nodes so its output is never parsed as HTML.
+    // [[12]] becomes a button that shows line (verse) or sentence (prose) 12 from the analysed text itself.
+    function renderAnswer(box, text, units) {
+      const inline = (node, s, block) => {
+        for (const part of s.split(/(\*\*[^*]+\*\*|\[\[\d+\]\])/)) {
+          const ref = part.match(/^\[\[(\d+)\]\]$/);
+          if (ref && units.has(+ref[1])) {
+            const n = +ref[1];
+            const b = el('button', { type: 'button', class: 'ref', title: units.get(n).text, 'aria-expanded': 'false' },
+              (lastResult.form === 'verse' ? 'строка ' : 'предл. ') + n);
+            b.addEventListener('click', () => {
+              const open = block.querySelector(`:scope > blockquote[data-n="${n}"]`);
+              if (open) open.remove(); else block.append(el('blockquote', { 'data-n': n }, units.get(n).text));
+              b.setAttribute('aria-expanded', String(!open));
+            });
+            node.append(b);
+          } else if (/^\*\*[^*]+\*\*$/.test(part)) {
+            const strong = el('strong');
+            inline(strong, part.slice(2, -2), block);
+            node.append(strong);
+          } else if (part) node.append(part);
+        }
+      };
+      box.replaceChildren();
+      let list = null;
+      for (const line of text.split('\n')) {
+        const item = line.match(/^\s*[-•*]\s+(.*)/);
+        if (item) {
+          if (!list) box.append(list = el('ul'));
+          const li = el('li');
+          inline(li, item[1], li);
+          list.append(li);
+        } else if (line.trim()) {
+          list = null;
+          const block = el('div', { class: 'para' });
+          inline(block, line.replace(/^#+\s+/, ''), block);
+          box.append(block);
+        }
+      }
+    }
+
+    async function askAssistant(question) {
+      question = question.trim();
+      if (!question || chatAbort || !lastResult?.analysis) return;
+      const abort = chatAbort = new AbortController();
+      const units = new Map((lastResult.form === 'verse' ? lastResult.lines : lastResult.sentences).map(u => [u.id, u]));
+      const answer = el('div', { class: 'answer' }), status = el('p', { class: 'muted' }, 'Думаю…');
+      chat.append(el('div', { class: 'question' }, question), answer, status);
+      chatInput.value = '';
+      chatSuggestions.hidden = true;
+      document.getElementById('chat-send').hidden = true;
+      document.getElementById('chat-stop').hidden = false;
+      let text = '', finished = false;
+      const handle = (event) => {
+        if (event.type === 'text') { text += event.text; renderAnswer(answer, text, units); status.textContent = 'Пишу…'; }
+        else if (event.type === 'tool') status.textContent = TOOL_STATUS[event.name] || 'Смотрю анализ…';
+        else if (event.type === 'error') throw new Error(event.error);
+        else if (event.type === 'done') finished = true;
+      };
+      try {
+        const resp = await fetch(`/api/analyses/${lastResult.analysis.id}/ask`, {
+          method: 'POST', signal: abort.signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question, history: chatHistory }),
+        });
+        if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || resp.statusText);
+        const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const lines = (buffer + value).split('\n');
+          buffer = lines.pop();
+          lines.forEach(l => handle(JSON.parse(l)));
+        }
+        if (!finished) throw new Error('связь с сервером прервалась.');
+        status.remove();
+        chatHistory.push({ role: 'user', content: question }, { role: 'assistant', content: text });
+      } catch (err) {
+        // An unfinished answer stays on screen but is not part of the conversation.
+        status.textContent = abort.signal.aborted ? 'Остановлено.' : 'Ошибка: ' + err.message;
+        if (!abort.signal.aborted && !chatInput.value) chatInput.value = question;
+      } finally {
+        if (chatAbort === abort) chatAbort = null;
+        document.getElementById('chat-send').hidden = false;
+        document.getElementById('chat-stop').hidden = true;
+      }
+    }
+    document.getElementById('chat-form').addEventListener('submit', (e) => { e.preventDefault(); askAssistant(chatInput.value); });
+    document.getElementById('chat-stop').addEventListener('click', () => chatAbort?.abort());
+    chatInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); askAssistant(chatInput.value); }
+    });
+    chatSuggestions.addEventListener('click', (e) => {
+      if (e.target.closest('button')) askAssistant(e.target.textContent);
+    });
+
     function render(data) {
       lastResult = data;
+      resetChat();
       const s = data.stats;
       sentences = Object.fromEntries(data.sentences.map(se => [se.id, se]));
       document.getElementById('summary').replaceChildren(
@@ -566,6 +729,9 @@
     function stat(label, value) {
       return el('div', { class: 'stat' }, el('div', { class: 'value' }, String(value)), el('div', { class: 'label' }, label));
     }
+
+    const savedId = new URLSearchParams(location.search).get('analysis');
+    if (savedId) openSaved(savedId);
   </script>
 </body>
 </html>

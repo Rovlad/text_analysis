@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>История — Анализ русского текста</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main>
+    <nav class="nav"><a href="{{ url_for('index') }}">← К анализу</a></nav>
+    <h1>История анализов</h1>
+    <p class="hint">Каждый анализ сохраняется на этом компьютере. Повторный анализ того же текста с теми же настройками обновляет запись.</p>
+    <div class="filters">
+      <input type="search" id="search" placeholder="Поиск по названию и тексту…" aria-label="Поиск по названию и тексту" autocomplete="off">
+      <span class="muted" id="count" role="status"></span>
+    </div>
+    <ul class="history" id="list"></ul>
+    <p class="muted" id="empty" hidden></p>
+    <button type="button" id="more" class="secondary" hidden>Показать ещё</button>
+  </main>
+
+  <script>
+    const PAGE = 50;
+    const list = document.getElementById('list');
+    const search = document.getElementById('search');
+    const count = document.getElementById('count');
+    const more = document.getElementById('more');
+    const empty = document.getElementById('empty');
+    const dates = new Intl.DateTimeFormat('ru', { dateStyle: 'medium', timeStyle: 'short' });
+    let request = 0;   // only the latest search may draw
+
+    async function api(url, options) {
+      const resp = await fetch(url, options);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || resp.statusText);
+      return data;
+    }
+    const fail = (err) => { count.textContent = 'Ошибка: ' + err.message; };
+
+    function button(text, onClick) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'secondary'; b.textContent = text;
+      b.addEventListener('click', () => Promise.resolve(onClick()).catch(fail));
+      return b;
+    }
+
+    function item(a) {
+      const li = document.createElement('li');
+      const info = document.createElement('div');
+      const link = document.createElement('a');
+      link.href = '/?analysis=' + a.id;
+      link.textContent = a.title;
+      const meta = document.createElement('div');
+      meta.className = 'muted';
+      meta.textContent = [dates.format(new Date(a.updated_at)), a.form === 'verse' ? 'стихи' : 'проза',
+        'слов: ' + a.words.toLocaleString('ru'), ...(a.resolve_pronouns ? [] : ['без учёта местоимений'])].join(' · ');
+      if (a.outdated) {
+        const tag = document.createElement('span');
+        tag.className = 'outdated'; tag.textContent = 'прежняя версия анализатора';
+        tag.title = 'Правила анализа с тех пор изменились. Откройте запись и нажмите «Анализировать», чтобы обновить её.';
+        meta.append(' ', tag);
+      }
+      info.append(link, meta);
+      li.append(info,
+        button('Переименовать', async () => {
+          const title = prompt('Название', a.title);
+          if (title === null || !title.trim()) return;
+          Object.assign(a, await api('/api/analyses/' + a.id, {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) }));
+          link.textContent = a.title;
+        }),
+        button('Удалить', async () => {
+          if (!confirm(`Удалить «${a.title}»? Восстановить запись будет нельзя.`)) return;
+          await api('/api/analyses/' + a.id, { method: 'DELETE' });
+          await load(true);
+        }));
+      return li;
+    }
+
+    async function load(reset) {
+      const current = ++request;
+      const offset = reset ? 0 : list.children.length;
+      const data = await api('/api/analyses?' + new URLSearchParams({ q: search.value, limit: PAGE, offset }));
+      if (current !== request) return;
+      const items = data.analyses.map(item);
+      if (reset) list.replaceChildren(...items); else list.append(...items);
+      count.textContent = data.total ? 'Записей: ' + data.total : '';
+      more.hidden = list.children.length >= data.total;
+      empty.hidden = data.total > 0;
+      empty.textContent = search.value.trim() ? 'Ничего не найдено.' : 'Пока ничего не сохранено.';
+    }
+
+    let timer;
+    search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => load(true).catch(fail), 200); });
+    more.addEventListener('click', () => load(false).catch(fail));
+    load(true).catch(fail);
+  </script>
+</body>
+</html>

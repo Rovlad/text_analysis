@@ -28,10 +28,16 @@ Paste a text or upload a `.txt` file and get:
 * **download** the entity/adjective table, the token table, the sentence, verse line
   and predication tables (CSV, UTF-8 with BOM) or the full JSON.
 
+* **History** – every analysis is saved locally and can be reopened, searched, renamed
+  and deleted at `/history`.
+* **Assistant** (optional) – answers questions about a saved analysis in plain words, citing the
+  lines or sentences it relies on. It uses the paid Claude API; everything else works offline.
+
 ## Stack
 
 * **Backend:** Python 3.12+, [Natasha](https://github.com/natasha/natasha)
   (razdel tokenizer, slovnet morphology / syntax models, pymorphy2 lemmatizer).
+* **Storage:** SQLite, one file (`data/history.db`, not in git; `HISTORY_DB` overrides the path).
 * **Frontend:** Flask + one HTML template with vanilla JS (`templates/index.html`).
 
 ## Run
@@ -55,6 +61,21 @@ Open <http://127.0.0.1:5001>. The first start loads the models (~0.5 s, ~200 MB 
 key, sentence number; optional `entities` expectations). `tests/test_gold.py`
 fails when the total F1 drops below `tests/gold/baseline.json`; after an accepted
 change run `evaluate.py --update-baseline`.
+
+`tests/gold/corpus/` holds real texts (34 poems by Blok, three prose passages) annotated
+by hand for adjective links, finite verbs and nominal predicates (with bare nominatives),
+and gated the same way. `evaluate.py --details` lists every error. Rules are tuned on
+`*_dev.json`; `*_test.json` is only for checking them. Current scores (precision / recall):
+
+| | adjective links | finite verbs | nominal predicates |
+|---|---|---|---|
+| `blok_dev` (18 poems) | 0.91 / 0.85 | 0.99 / 0.98 | 0.93 / 0.83 |
+| `blok_test` (8 poems) | 0.90 / 0.84 | 1.00 / 0.93 | 0.73 / 0.86 |
+| `blok2_test` (8 poems) | 0.90 / 0.80 | 0.95 / 0.98 | 0.87 / 0.80 |
+| `prose_test` (3 passages) | 0.93 / 0.87 | 0.96 / 1.00 | 0.60 / 0.60 (5 cases) |
+
+In a random sample over the whole Blok collection, with its titles, dates and fragments,
+about two thirds of the reported nominal predicates were right. Pronoun resolution and verb classes are not measured there.
 
 ## API
 
@@ -118,12 +139,55 @@ starts a new stanza), every token carries the `line_id` of its line, and `stats.
 ```
 
 `kinds` are `finite`, `infinitive`, `participle`, `gerund`, `nominal` (a word with a
-copula or a subject of its own, or a short-form root) and `nominative` (a noun root
-with neither); shares and densities are per 100 word tokens, `verb_classes` shares are
+copula or a subject of its own, a short form or an impersonal word) and `nominative`
+(a bare noun in a stretch without any predicate); shares and densities are per 100 word tokens, `verb_classes` shares are
 per finite verb. Mentions and occurrences refer to sentences by `sent_id` and to the text by character
 offsets; a mention with `"via": "pronoun"` was attached through a pronoun, whose
 occurrence is listed with `"pronoun": true`. The JSON is compact UTF-8. Labels for tags are served with the page
 (`POS_LABELS` in `text_analysis/analyzer.py`).
+
+### Saved analyses
+
+`POST /api/analyze` also stores its result and adds `analysis` to the response:
+
+```json
+{"id": 7, "title": "Старый профессор…", "form_option": "auto", "resolve_pronouns": true, "form": "prose",
+ "words": 18, "analyzer_version": "3f2a91c0de", "created_at": "2026-01-05T10:00:00+00:00",
+ "updated_at": "2026-01-05T10:00:00+00:00", "outdated": false}
+```
+
+(`null` if it could not be saved). There is one record per text and options: repeating an
+analysis refreshes it and keeps its id and title. `outdated` means that the code in
+`text_analysis/` or the Natasha version has changed since.
+
+| | |
+|---|---|
+| `GET /api/analyses?q=&limit=50&offset=0` | `{"total": n, "analyses": [metadata]}`, latest first; `q` searches titles and texts |
+| `GET /api/analyses/<id>` | the full stored response, with `analysis` |
+| `PATCH /api/analyses/<id>` | rename: `{"title": "…"}` |
+| `DELETE /api/analyses/<id>` | delete |
+
+There are no accounts: anyone who can reach the server can read and delete the history
+and ask the assistant questions at your expense.
+
+### Assistant
+
+The assistant needs a Claude Console account with credits. Set up access once, then restart the app:
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+A question sends to Anthropic the summary of the analysis, the text (whole up to 40,000 characters;
+of a longer one the beginning, plus whatever the assistant looks up) and the conversation so far.
+Nothing is sent until a question is asked. The model is `MODEL` in `assistant.py`; Anthropic
+requires 30-day data retention for it.
+
+`POST /api/analyses/<id>/ask` takes JSON `{"question": "…", "history": [{"role": "user", "content": "…"},
+{"role": "assistant", "content": "…"}]}` and streams JSON lines: `{"type": "text", "text": "…"}`,
+`{"type": "tool", "name": "…"}` when it looks something up, and at the end `{"type": "done"}` or
+`{"type": "error", "error": "…"}`. `[[12]]` in the text refers to verse line 12, or sentence 12 of
+prose. The server keeps no conversation. Token usage is written to the server log.
 
 Tags follow [Universal Dependencies](https://universaldependencies.org/u/pos/), with
 two derived tags for classes that UD folds into VERB/ADJ: `PRT` (причастие, from
@@ -136,10 +200,15 @@ type (`ner`); `entities` is derived from these in `text_analysis/adjectives.py`.
 
 ```
 app.py                  Flask routes
+history.py              saved analyses (SQLite)
+assistant.py            explains a saved analysis through the Claude API
 text_analysis/          analysis library (framework-independent)
   analyzer.py           Natasha pipeline, Token/Span/Stats dataclasses
   adjectives.py         stage 2: adjective -> noun linking over the dependency tree
+  predication.py        stage 3: predicate types, verb classes, verb-free lines
+evaluate.py             accuracy on the annotated texts in tests/gold/
 templates/index.html    UI
+templates/history.html  saved analyses, served at /history
 templates/about.html    «О программе»: what the app does, served at /about
 static/style.css
 tests/
@@ -172,9 +241,13 @@ tests/
 * Predication (stage 3) is grammar-only: a finite verb is a VERB/AUX that is not an
   infinitive (a verb the dictionary correction retagged, «Чернеет» with adjective
   features or «Войди» taken for a name, has no `VerbForm` and counts as finite);
-  a nominal predicate is a non-verb with a `cop` or subject dependant, or a short-form
-  root («Мне холодно»); a bare nominative is a noun root without either; a subject is
-  never a predicate. Verb classes come from two lemma lists (`STATE_VERBS`,
+  a nominal predicate is a non-verb with a copula or a subject («профессор был усталым»,
+  «Россия – Сфинкс»), a short form («Как бледен месяц») or an impersonal word («Тепло и
+  темно», «Не надо свечки»), in a clause that has no verb besides a copula; coordinated
+  adjectives count one by one. A bare nominative is the first nominative noun of a
+  stretch between strong punctuation marks that has neither verb nor nominal predicate,
+  so in «У меня – ручки» it is «ручки». Prepositional phrases count only after their
+  subject or with a copula («муж был в связи»), oblique cases never. Verb classes come from two lemma lists (`STATE_VERBS`,
   `PERCEPTION_VERBS` in `text_analysis/predication.py`), everything else is action.
   Nominalisations are nouns in -ние/-нье/-тие/-тье of five letters or more minus a
   short stop list; -ость/-ство are left out as quality nouns. Parser slips remain
@@ -201,6 +274,14 @@ tests/
   retagged; and a capitalised word next to a name that the tagger took for part
   of it («Усталый Петров») becomes an adjective when the dictionary knows it only
   as one.
+* Verb forms are checked against the dictionary: when it allows only one, it overrides
+  the tagger («дрожа» is a gerund, «потревожу» is finite, «бы» and «угрюмо» are not
+  verbs). A noun tagged as a particle or adverb («тени», «сумерки») is corrected too.
+* When the parse gives an adjective no noun, or one it cannot agree with, the nearest
+  agreeing noun is used: up to five tokens away with only modifiers in between
+  («неровной, скользкою стезей»), or for a short form the nearest nominative within four
+  («Глаза бездонны»). Agreement is checked on all dictionary readings of both words,
+  because the tagger's case and number are often wrong on verse.
 * Name merging: a name whose words are all contained in exactly one longer name
   («Петров» → «Иван Петров») is grouped with it, whatever entity type the tagger
   gave that particular mention; adjectives the tagger swallowed into a name
@@ -211,5 +292,6 @@ tests/
 * A substantivised adjective used as a noun («старый больной») can be the target
   of an adjective; numbers the tagger labels as adjectives («Глава 1») are ignored.
 * Entity cards and their adjectives are listed alphabetically.
-* Participles used as adjectives («потрёпанную книгу») are reported in their
+* Participles count as descriptions wherever they modify a noun or are predicated of it
+  («забытый колос», «ведро, привязанное к задку», «окно было открыто»), and are reported in their
   masculine nominative form («потрёпанный») rather than the verb infinitive.
