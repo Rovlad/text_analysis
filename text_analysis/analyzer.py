@@ -367,7 +367,9 @@ class RussianAnalyzer:
             ),
             form=form,
             lines=lines,
-            predication=collect_predication(tokens, sentences, lines),
+            predication=collect_predication(
+                tokens, sentences, lines, readings=self._readings, is_predicative=self._is_predicative,
+            ),
         )
 
     @staticmethod
@@ -452,6 +454,10 @@ class RussianAnalyzer:
                     and not any(g in str(f.tag) for f in forms for g in _PROPER_GRAMMEMES)):
                 (token.pos,) = allowed
             return
+        if token.pos == "ADJ" and all(f.tag.POS == "ADJS" for f in forms):
+            if (token.feats or {}).get("Variant") != "Short":
+                self._take_reading(token, forms)   # «бледен» with the features of a full form
+            return
         if token.pos in allowed or len(allowed) != 1:
             return
         self._take_reading(token, forms)
@@ -502,6 +508,11 @@ class RussianAnalyzer:
             (f.feats.get("Case"), f.feats.get("Number"), f.feats.get("Gender"))
             for f in self.morph_vocab.parse(token.text) if f.tag.POS in wanted
         }
+
+    def _is_predicative(self, token: Token) -> bool:
+        """An impersonal predicate in the dictionary: "надо", "пора", "тепло"."""
+        return any(f.tag.POS == "PRED" or "Prdx" in str(f.tag)
+                   for f in self.morph_vocab.parse(token.text)) and token.text.lower() != "здесь"
 
     def _derived_pos(self, token) -> str | None:
         """PRT for participles and CONV for gerunds, which Universal Dependencies

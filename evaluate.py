@@ -6,8 +6,9 @@ last part is optional. Lemmas are compared lowercased with ё folded to е.
 
 tests/gold/corpus/*.json hold longer real texts, annotated by surface form: a list of
 {"title", "form", "text", "links": [{"unit", "adjective", "targets": [accepted nouns]}],
-"finite": [[unit, verb], ...]}, where ``unit`` is the line number in verse and the
-sentence number in prose. The analyser is far from perfect on them, on purpose. Tune
+"finite": [[unit, verb], ...], "nominal": [...], "nominative": [...], "nominal_optional":
+[...]}. ``unit`` is the line number in verse and the sentence number in prose; words
+under "nominal_optional" are defensible either way and never scored. The analyser is far from perfect on them, on purpose. Tune
 rules on ``*_dev.json`` only and keep ``*_test.json`` for checking the result.
 
     .venv/bin/python evaluate.py                 # table + missed/spurious links
@@ -126,7 +127,7 @@ def evaluate(paths: list[Path]) -> tuple[dict[str, Score], Score]:
 
 
 def score_corpus_text(analyzer, item: dict) -> dict[str, Score]:
-    """Adjective links and finite verbs of one corpus text, by surface form."""
+    """Adjective links, finite verbs and nominal predicates of one corpus text, by surface form."""
     result = analyzer.analyze(item["text"], form=item["form"])
     unit = {t.id: t.line_id if item["form"] == "verse" else t.sent_id for t in result.tokens}
     links = Counter((fold(m.text), fold(m.target_text), unit[m.token_id])
@@ -144,22 +145,32 @@ def score_corpus_text(analyzer, item: dict) -> dict[str, Score]:
     link_score.fp_links = list(links.elements())
     link_score.fp = len(link_score.fp_links)
 
-    gold_verbs = Counter((fold(v), "finite", n) for n, v in item["finite"])
-    verbs = Counter((fold(m.text), "finite", unit[m.token_id])
-                    for m in result.predication.mentions if m.kind == "finite")
-    verb_score = Score(tp=(gold_verbs & verbs).total(), fp_links=list((verbs - gold_verbs).elements()),
-                       fn_links=list((gold_verbs - verbs).elements()))
-    verb_score.fp, verb_score.fn = len(verb_score.fp_links), len(verb_score.fn_links)
-    return {"links": link_score, "finite": verb_score}
+    predicates = Counter((fold(m.text), m.kind, unit[m.token_id]) for m in result.predication.mentions)
+    optional = {(n, fold(w)) for n, w in item["nominal_optional"]}
+    return {
+        "links": link_score,
+        "finite": _score_words(item, predicates, ("finite",)),
+        "nominal": _score_words(item, predicates, ("nominal", "nominative"), optional),
+    }
+
+
+def _score_words(item: dict, predicates: Counter, kinds: tuple[str, ...], optional: set = frozenset()) -> Score:
+    gold = Counter((fold(w), kind, n) for kind in kinds for n, w in item[kind])
+    found = Counter({(w, kind, n): c for (w, kind, n), c in predicates.items()
+                     if kind in kinds and (n, w) not in optional})
+    s = Score(tp=(gold & found).total(), fp_links=list((found - gold).elements()),
+              fn_links=list((gold - found).elements()))
+    s.fp, s.fn = len(s.fp_links), len(s.fn_links)
+    return s
 
 
 def evaluate_corpus() -> dict[str, dict[str, Score]]:
-    """{file stem: {"links": Score, "finite": Score}} over tests/gold/corpus/."""
+    """{file stem: {"links": Score, "finite": Score, "nominal": Score}} over tests/gold/corpus/."""
     from text_analysis import get_analyzer
     analyzer = get_analyzer()
     out: dict[str, dict[str, Score]] = {}
     for path in sorted(CORPUS_DIR.glob("*.json")):
-        totals = out[path.stem] = {"links": Score(), "finite": Score()}
+        totals = out[path.stem] = {"links": Score(), "finite": Score(), "nominal": Score()}
         for item in json.loads(path.read_text(encoding="utf-8")):
             for task, s in score_corpus_text(analyzer, item).items():
                 totals[task].add(s)

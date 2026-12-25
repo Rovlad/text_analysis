@@ -4,6 +4,23 @@
   "recall": 1.0,
   "links": 47,
   "corpus": {
+    "blok2_test": {
+      "links": {
+        "f1": 0.8497,
+        "precision": 0.9028,
+        "recall": 0.8025
+      },
+      "finite": {
+        "f1": 0.963,
+        "precision": 0.9455,
+        "recall": 0.9811
+      },
+      "nominal": {
+        "f1": 0.8333,
+        "precision": 0.8696,
+        "recall": 0.8
+      }
+    },
     "blok_dev": {
       "links": {
         "f1": 0.88,
@@ -14,6 +31,11 @@
         "f1": 0.9831,
         "precision": 0.9886,
         "recall": 0.9775
+      },
+      "nominal": {
+        "f1": 0.8764,
+        "precision": 0.9286,
+        "recall": 0.8298
       }
     },
     "blok_test": {
@@ -26,6 +48,11 @@
         "f1": 0.964,
         "precision": 1.0,
         "recall": 0.9306
+      },
+      "nominal": {
+        "f1": 0.7917,
+        "precision": 0.7308,
+        "recall": 0.8636
       }
     },
     "prose_test": {
@@ -38,6 +65,11 @@
         "f1": 0.9796,
         "precision": 0.96,
         "recall": 1.0
+      },
+      "nominal": {
+        "f1": 0.6,
+        "precision": 0.6,
+        "recall": 0.6
       }
     }
   }

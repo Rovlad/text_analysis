@@ -114,3 +114,43 @@ def test_gerunds_and_particles_are_not_finite():
     p = predication("Ловя мгновенья сумрачной печали,\nМы шли неровной, скользкою стезей.\nНе потревожу забытья.", form="verse")
     assert [m.text for m in p.mentions if m.kind == "finite"] == ["шли", "потревожу"]
     assert [m.text for m in p.mentions if m.kind == "gerund"] == ["Ловя"]
+
+
+def nominal(text, **kw):
+    return {(m.text, m.kind) for m in predication(text, **kw).mentions if m.kind in ("nominal", "nominative")}
+
+
+def test_coordinated_nominal_predicates_count_one_by_one():
+    assert nominal("Одежды бедны и грубы.") == {("бедны", "nominal"), ("грубы", "nominal")}
+    assert nominal("Тепло и темно.") == {("Тепло", "nominal"), ("темно", "nominal")}
+
+
+def test_clause_with_a_verb_has_no_nominal_predicate():
+    for text in ("Но голос мой, как воздух свежий,\nПропел давно, замолк давно", "Руль дощатый сдвинул,\nПарус распустил",
+                 "И стоны заглушал угрюмо."):
+        assert nominal(text, form="verse") == set(), text
+
+
+def test_prepositional_phrase_is_not_the_predicate_of_an_existential_clause():
+    assert nominal("У меня такие крохотные ножки.") == {("ножки", "nominative")}
+    assert nominal("На ручке сморщенной – колечки.") == {("колечки", "nominative")}
+    assert nominal("В Тебе – спасенье!") == {("спасенье", "nominative")}
+    assert nominal("Навстречу помыслам творца.") == set()   # no nominative at all
+
+
+def test_genitives_that_look_like_nominatives():
+    assert nominal("3 марта 1903") == set()
+    assert nominal("Моей матери") == set()
+    assert nominal("Назад! В глухие склепы!") == set()
+
+
+def test_predicate_noun_after_a_dash():
+    for text, word in (("Россия – Сфинкс.", "Сфинкс"), ("Это небо – твое!", "твое"),
+                       ("Предки мои – поколенье рабов.", "поколенье")):
+        assert nominal(text) == {(word, "nominal")}, text
+    assert nominal("За плечами – ружьеца.") == {("ружьеца", "nominative")}
+
+
+def test_impersonal_predicates():
+    assert nominal("Не надо свечки.") == {("надо", "nominal")}
+    assert nominal("Душе легко вернуться снова.") == {("легко", "nominal")}

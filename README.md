@@ -56,18 +56,20 @@ key, sentence number; optional `entities` expectations). `tests/test_gold.py`
 fails when the total F1 drops below `tests/gold/baseline.json`; after an accepted
 change run `evaluate.py --update-baseline`.
 
-`tests/gold/corpus/` holds real texts (26 poems by Blok, three prose passages) annotated
-by hand for adjective links and finite verbs, and gated the same way. `evaluate.py
---details` lists every error. Rules are tuned on `*_dev.json`; `*_test.json` is only for
-checking them. Current scores (precision / recall):
+`tests/gold/corpus/` holds real texts (34 poems by Blok, three prose passages) annotated
+by hand for adjective links, finite verbs and nominal predicates (with bare nominatives),
+and gated the same way. `evaluate.py --details` lists every error. Rules are tuned on
+`*_dev.json`; `*_test.json` is only for checking them. Current scores (precision / recall):
 
-| | adjective links | finite verbs |
-|---|---|---|
-| `blok_dev` (18 poems) | 0.91 / 0.85 | 0.99 / 0.98 |
-| `blok_test` (8 poems) | 0.90 / 0.84 | 1.00 / 0.93 |
-| `prose_test` (3 passages) | 0.93 / 0.87 | 0.96 / 1.00 |
+| | adjective links | finite verbs | nominal predicates |
+|---|---|---|---|
+| `blok_dev` (18 poems) | 0.91 / 0.85 | 0.99 / 0.98 | 0.93 / 0.83 |
+| `blok_test` (8 poems) | 0.90 / 0.84 | 1.00 / 0.93 | 0.73 / 0.86 |
+| `blok2_test` (8 poems) | 0.90 / 0.80 | 0.95 / 0.98 | 0.87 / 0.80 |
+| `prose_test` (3 passages) | 0.93 / 0.87 | 0.96 / 1.00 | 0.60 / 0.60 (5 cases) |
 
-Nominal predicates, pronoun resolution and verb classes are not measured there.
+In a random sample over the whole Blok collection, with its titles, dates and fragments,
+about two thirds of the reported nominal predicates were right. Pronoun resolution and verb classes are not measured there.
 
 ## API
 
@@ -131,8 +133,8 @@ starts a new stanza), every token carries the `line_id` of its line, and `stats.
 ```
 
 `kinds` are `finite`, `infinitive`, `participle`, `gerund`, `nominal` (a word with a
-copula or a subject of its own, or a short-form root) and `nominative` (a noun root
-with neither); shares and densities are per 100 word tokens, `verb_classes` shares are
+copula or a subject of its own, a short form or an impersonal word) and `nominative`
+(a bare noun in a stretch without any predicate); shares and densities are per 100 word tokens, `verb_classes` shares are
 per finite verb. Mentions and occurrences refer to sentences by `sent_id` and to the text by character
 offsets; a mention with `"via": "pronoun"` was attached through a pronoun, whose
 occurrence is listed with `"pronoun": true`. The JSON is compact UTF-8. Labels for tags are served with the page
@@ -187,9 +189,13 @@ tests/
 * Predication (stage 3) is grammar-only: a finite verb is a VERB/AUX that is not an
   infinitive (a verb the dictionary correction retagged, «Чернеет» with adjective
   features or «Войди» taken for a name, has no `VerbForm` and counts as finite);
-  a nominal predicate is a non-verb with a `cop` or subject dependant, or a short-form
-  root («Мне холодно»); a bare nominative is a noun root without either; a subject is
-  never a predicate. Verb classes come from two lemma lists (`STATE_VERBS`,
+  a nominal predicate is a non-verb with a copula or a subject («профессор был усталым»,
+  «Россия – Сфинкс»), a short form («Как бледен месяц») or an impersonal word («Тепло и
+  темно», «Не надо свечки»), in a clause that has no verb besides a copula; coordinated
+  adjectives count one by one. A bare nominative is the first nominative noun of a
+  stretch between strong punctuation marks that has neither verb nor nominal predicate,
+  so in «У меня – ручки» it is «ручки». Prepositional phrases count only after their
+  subject or with a copula («муж был в связи»), oblique cases never. Verb classes come from two lemma lists (`STATE_VERBS`,
   `PERCEPTION_VERBS` in `text_analysis/predication.py`), everything else is action.
   Nominalisations are nouns in -ние/-нье/-тие/-тье of five letters or more minus a
   short stop list; -ость/-ство are left out as quality nouns. Parser slips remain

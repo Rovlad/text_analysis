@@ -75,8 +75,9 @@ PROPN joins a name if exactly one known name contains its lemma. Entities are cl
 resolved pronoun carries `via="pronoun"` and the pronoun occurrence `pronoun=True`.
 
 **`text_analysis/predication.py`** — `collect_predication(tokens, sentences, lines)` classifies every predicate
-token (`finite`, `infinitive`, `participle`, `gerund`, `nominal` = has a `cop`/subject child or a short-form root,
-`nominative` = noun root with neither; a token that is itself a subject is never a predicate), counts
+token (`finite`, `infinitive`, `participle`, `gerund`, `nominal`, `nominative`; the last two come from `_NominalPredicates`, one instance per sentence, which treats the
+parse only as a source of candidates and decides by clause: `clause`/`segment` split the sentence at punctuation, a
+clause with a full verb has no nominal predicate, and prepositions, dictionary cases and dashes do the rest), counts
 nominalisations by suffix (`NOMINALIZATION_SUFFIXES`, deverbal only, ё folded) and sorts finite verbs by lemma
 into `STATE_VERBS` / `PERCEPTION_VERBS` / action. Per-unit counts go by verse line (verse) and by sentence
 (always); a VERB without `VerbForm` counts as finite because dictionary-retagged verbs carry no verb features.
@@ -85,7 +86,7 @@ Densities are per 100 word tokens and keep the names of the Balmont corpus study
 **Quality gate**: `tests/gold/*.json` are annotated texts; `tests/test_gold.py` fails if `evaluate.py`'s total link
 F1 drops below `tests/gold/baseline.json`. When a rule change is a deliberate improvement, add or fix gold links,
 then run `evaluate.py --update-baseline` and commit the baseline with the change. `tests/gold/corpus/` holds real
-poems and prose annotated by surface form for links and finite verbs, gated per file and task; tune only on
+poems and prose annotated by surface form for links, finite verbs and nominal predicates, gated per file and task; tune only on
 `*_dev.json`, never on `*_test.json`, and use `evaluate.py --details` to see the errors.
 
 **`templates/index.html`** — the whole frontend: vanilla JS that POSTs the form to `/api/analyze` and renders
@@ -126,8 +127,8 @@ stretches where consecutive verb-free lines add no new noun/adjective lemmas («
 действия» (a finite action verb after ≥ N verb-free lines), report how often the mode changes (alternation
 предмет → состояние → восприятие → действие). Markers go on the mode strip from option A.
 
-**Option D — quality gate for stage 3.** (Finite verbs are done, see `tests/gold/corpus/`; nominal predicates and
-modes are not, and roughly 40 % of reported nominal predicates looked wrong in a hand check.) Extend the gold format with an optional `lines: [{line, mode, finite,
+**Option D — quality gate for stage 3.** (Finite verbs and nominal predicates are done, see
+`tests/gold/corpus/`; modes are not.) Extend the gold format with an optional `lines: [{line, mode, finite,
 nominal}]` block and give `evaluate.py` a second task (`--task predication`) with its own baseline key; start with
 the poems the study hand-counted (Fet «Шёпот, робкое дыханье» 0 finite verbs, Balmont «Безглагольность» 14, Blok
 «Ночь, улица, фонарь, аптека» 5, Khlebnikov «Заклятие смехом» 10).
