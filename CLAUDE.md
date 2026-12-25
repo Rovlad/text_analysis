@@ -26,6 +26,12 @@ No linter or formatter is configured. `.claude/launch.json` launches the Flask a
 
 ## Architecture
 
+**`history.py`** — `History(path)` keeps API responses in SQLite (`data/history.db`; `HISTORY_DB` env or `app.config`
+overrides; `tests/conftest.py` points it at a temp file). One row per digest of text + options, upserted by
+`/api/analyze`; the response is a zlib JSON blob, so changing its shape means old rows still have the old shape: the
+frontend must cope or `SCHEMA_VERSION` must get a migration. `ANALYZER_VERSION` is a digest of `text_analysis/*.py`, so
+any edit there marks saved rows `outdated`.
+
 Two layers with a strict dependency direction: `text_analysis/` is a framework-independent library; `app.py` is a thin
 Flask wrapper (decodes uploads as UTF-8 or Windows-1251, enforces size limits, returns compact non-ASCII JSON).
 

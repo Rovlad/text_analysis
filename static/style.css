@@ -118,3 +118,11 @@ main.about h2 { margin-top: 1.75rem; }
 main.about ul, main.about ol { padding-left: 1.4rem; }
 main.about li { margin: .35rem 0; }
 main.about li b { font-weight: 600; }
+
+/* History page */
+.history { list-style: none; margin: 0 0 1rem; padding: 0; }
+.history li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .7rem .9rem; margin-bottom: .5rem; background: #fff; border: 1px solid var(--border); border-radius: 8px; }
+.history li > div { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+.history a { font-weight: 600; }
+.history button { padding: .3rem .7rem; font-weight: 500; }
+.outdated { padding: .05rem .45rem; border-radius: 4px; background: #fff7ed; color: #7c4a03; }

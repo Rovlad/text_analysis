@@ -10,6 +10,7 @@
   <main>
     <h1>Анализ русского текста</h1>
     <p class="hint">Вставьте текст или загрузите файл <code>.txt</code>. Каждому слову будет присвоена часть речи, а ниже появится сводная статистика. <a href="{{ url_for('about') }}">Что умеет программа →</a></p>
+    <nav class="nav"><a href="{{ url_for('history_page') }}">История анализов</a></nav>
 
     <form id="form">
       <textarea id="text" name="text" rows="10" placeholder="Вставьте текст сюда…"></textarea>
@@ -276,13 +277,34 @@
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || resp.statusText);
         render(data);
-        statusEl.textContent = '';
+        statusEl.textContent = data.analysis ? 'Сохранено в истории' : 'Не удалось сохранить в историю';
+        // A reload reopens this analysis instead of starting from an empty form.
+        history.replaceState(null, '', data.analysis ? '?analysis=' + data.analysis.id : location.pathname);
       } catch (err) {
         statusEl.textContent = 'Ошибка: ' + err.message;
       } finally {
         document.getElementById('submit').disabled = false;
       }
     });
+
+    // /?analysis=<id> opens a saved analysis with the text and options it was made with.
+    async function openSaved(id) {
+      statusEl.textContent = 'Открываю…';
+      try {
+        const resp = await fetch('/api/analyses/' + encodeURIComponent(id));
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        const saved = data.analysis;
+        document.getElementById('text').value = data.text;
+        formSelect.value = saved.form_option;
+        pronounToggle.checked = saved.resolve_pronouns;
+        render(data);
+        statusEl.textContent = '«' + saved.title + '»' + (saved.outdated
+          ? ' — сделано прежней версией анализатора; нажмите «Анализировать», чтобы обновить' : '');
+      } catch (err) {
+        statusEl.textContent = 'Ошибка: ' + err.message;
+      }
+    }
 
     function el(tag, attrs = {}, ...children) {
       const node = document.createElement(tag);
@@ -566,6 +588,9 @@
     function stat(label, value) {
       return el('div', { class: 'stat' }, el('div', { class: 'value' }, String(value)), el('div', { class: 'label' }, label));
     }
+
+    const savedId = new URLSearchParams(location.search).get('analysis');
+    if (savedId) openSaved(savedId);
   </script>
 </body>
 </html>

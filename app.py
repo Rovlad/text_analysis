@@ -1,10 +1,13 @@
-"""Flask front end for the Russian text analyser (stage 1: POS tagging + stats)."""
+"""Flask front end for the Russian text analyser: analysis, exports and saved results."""
 from __future__ import annotations
 
 import os
+import sqlite3
+from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 
+from history import History, clean_title
 from text_analysis import POS_LABELS, TEXT_FORMS, get_analyzer
 
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB of plain text is ~1M characters
@@ -12,6 +15,7 @@ MAX_TEXT_CHARS = 500_000
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
+app.config["HISTORY_DB"] = os.environ.get("HISTORY_DB") or Path(__file__).parent / "data" / "history.db"
 # Responses for long texts run to megabytes: send raw UTF-8 instead of \uXXXX escapes
 # (three times smaller for Cyrillic) and never pretty-print, even in debug mode.
 app.json.ensure_ascii = False
@@ -60,6 +64,11 @@ def index():
     return render_template("index.html", pos_labels=POS_LABELS)
 
 
+@app.get("/history")
+def history_page():
+    return render_template("history.html")
+
+
 @app.get("/about")
 def about():
     return render_template("about.html")
@@ -82,8 +91,61 @@ def analyze():
     if form not in TEXT_FORMS:
         return jsonify(error="Форма текста должна быть auto, verse или prose."), 400
 
-    result = get_analyzer().analyze(text, resolve_pronouns=_flag("resolve_pronouns"), form=form)
-    return jsonify(result.to_dict())
+    resolve_pronouns = _flag("resolve_pronouns")
+    result = get_analyzer().analyze(text, resolve_pronouns=resolve_pronouns, form=form).to_dict()
+    upload = request.files.get("file")
+    title = Path(upload.filename).stem if upload is not None and upload.filename else ""
+    try:
+        saved = _history().save(result, form, resolve_pronouns, title)
+    except (sqlite3.Error, OSError):   # a full disk must not cost the user the analysis itself
+        app.logger.exception("could not save the analysis")
+        saved = None
+    return jsonify({**result, "analysis": saved})
+
+
+def _history() -> History:
+    return History(app.config["HISTORY_DB"])
+
+
+def _not_found():
+    return jsonify(error="Запись не найдена: возможно, она удалена."), 404
+
+
+@app.get("/api/analyses")
+def list_analyses():
+    limit = request.args.get("limit", 50, type=int)
+    offset = request.args.get("offset", 0, type=int)
+    return jsonify(_history().list(request.args.get("q", ""), min(max(limit, 1), 200), max(offset, 0)))
+
+
+@app.get("/api/analyses/<int:id_>")
+def get_analysis(id_: int):
+    found = _history().get(id_)
+    if found is None:
+        return _not_found()
+    meta, result = found
+    return jsonify({**result, "analysis": meta})
+
+
+@app.patch("/api/analyses/<int:id_>")
+def rename_analysis(id_: int):
+    body = request.get_json(silent=True)
+    title = body.get("title") if isinstance(body, dict) else None
+    if not isinstance(title, str) or not clean_title(title):
+        return jsonify(error="Введите название."), 400
+    meta = _history().rename(id_, title)
+    return jsonify(meta) if meta else _not_found()
+
+
+@app.delete("/api/analyses/<int:id_>")
+def delete_analysis(id_: int):
+    return jsonify(deleted=id_) if _history().delete(id_) else _not_found()
+
+
+@app.errorhandler(sqlite3.Error)
+def history_unavailable(_exc):
+    app.logger.exception("history database error")
+    return jsonify(error="Не удалось открыть историю анализов."), 500
 
 
 @app.errorhandler(413)

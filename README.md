@@ -28,10 +28,14 @@ Paste a text or upload a `.txt` file and get:
 * **download** the entity/adjective table, the token table, the sentence, verse line
   and predication tables (CSV, UTF-8 with BOM) or the full JSON.
 
+* **History** – every analysis is saved locally and can be reopened, searched, renamed
+  and deleted at `/history`.
+
 ## Stack
 
 * **Backend:** Python 3.12+, [Natasha](https://github.com/natasha/natasha)
   (razdel tokenizer, slovnet morphology / syntax models, pymorphy2 lemmatizer).
+* **Storage:** SQLite, one file (`data/history.db`, not in git; `HISTORY_DB` overrides the path).
 * **Frontend:** Flask + one HTML template with vanilla JS (`templates/index.html`).
 
 ## Run
@@ -140,6 +144,29 @@ offsets; a mention with `"via": "pronoun"` was attached through a pronoun, whose
 occurrence is listed with `"pronoun": true`. The JSON is compact UTF-8. Labels for tags are served with the page
 (`POS_LABELS` in `text_analysis/analyzer.py`).
 
+### Saved analyses
+
+`POST /api/analyze` also stores its result and adds `analysis` to the response:
+
+```json
+{"id": 7, "title": "Старый профессор…", "form_option": "auto", "resolve_pronouns": true, "form": "prose",
+ "words": 18, "analyzer_version": "3f2a91c0de", "created_at": "2026-01-05T10:00:00+00:00",
+ "updated_at": "2026-01-05T10:00:00+00:00", "outdated": false}
+```
+
+(`null` if it could not be saved). There is one record per text and options: repeating an
+analysis refreshes it and keeps its id and title. `outdated` means that the code in
+`text_analysis/` or the Natasha version has changed since.
+
+| | |
+|---|---|
+| `GET /api/analyses?q=&limit=50&offset=0` | `{"total": n, "analyses": [metadata]}`, latest first; `q` searches titles and texts |
+| `GET /api/analyses/<id>` | the full stored response, with `analysis` |
+| `PATCH /api/analyses/<id>` | rename: `{"title": "…"}` |
+| `DELETE /api/analyses/<id>` | delete |
+
+There are no accounts: anyone who can reach the server can read and delete the history.
+
 Tags follow [Universal Dependencies](https://universaldependencies.org/u/pos/), with
 two derived tags for classes that UD folds into VERB/ADJ: `PRT` (причастие, from
 `VerbForm=Part` or a dictionary participle reading of an ADJ-tagged word) and `CONV`
@@ -151,12 +178,14 @@ type (`ner`); `entities` is derived from these in `text_analysis/adjectives.py`.
 
 ```
 app.py                  Flask routes
+history.py              saved analyses (SQLite)
 text_analysis/          analysis library (framework-independent)
   analyzer.py           Natasha pipeline, Token/Span/Stats dataclasses
   adjectives.py         stage 2: adjective -> noun linking over the dependency tree
   predication.py        stage 3: predicate types, verb classes, verb-free lines
 evaluate.py             accuracy on the annotated texts in tests/gold/
 templates/index.html    UI
+templates/history.html  saved analyses, served at /history
 templates/about.html    «О программе»: what the app does, served at /about
 static/style.css
 tests/
